@@ -5,30 +5,46 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use foco::comandos::{
-    Categoria, Comando, Dia, Erro, Foco, Painel, Resposta, Sessao, Tarefa, TipoSessao, Trecho,
+    Categoria, Comando, Dia, Erro, Filtro, Foco, Painel, Resposta, Sessao, TipoSessao, Trecho,
 };
 use foco::icone;
 use foco::janela::{Janela, Observador};
 use foco::texto::{duracao_curta, horario, tempo_de_uso};
 use slint::{
-    CloseRequestResponse, ComponentHandle, DataTransfer, Global, Image, Model, ModelRc, PhysicalPosition,
-    PlatformError, SharedPixelBuffer, SharedString, TimerMode, VecModel,
+    CloseRequestResponse, ComponentHandle, Global, Image, Model, PhysicalPosition, PlatformError,
+    SharedPixelBuffer, SharedString, TimerMode, VecModel,
 };
-use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx, SetForegroundWindow,
+};
 
 use crate::instancia::Instancia;
+use crate::lista::Hoje;
 use crate::lugar;
 use crate::painel::Quadro;
 
 slint::include_modules!();
+
+/// Liga um aviso da tela a uma ação do app: `ouvir!(self, |app, id| app.focar(id))`.
+macro_rules! ouvir {
+    ($app:expr, |$nome:ident $(, $dado:ident)*| $acao:expr) => {{
+        let app = Rc::downgrade($app);
+        move |$($dado),*| app.upgrade().map(|$nome| $acao).unwrap_or_default()
+    }};
+}
+
+mod organizacao;
+mod tarefas;
+#[cfg(test)]
+mod telas;
 
 const ATUALIZACAO: Duration = Duration::from_millis(250);
 const ATUALIZACAO_DO_REGISTRO: Duration = Duration::from_secs(1);
 const ATUALIZACAO_DO_QUADRO: Duration = Duration::from_secs(5);
 /// Mais espaçada porque percorre o histórico inteiro.
 const ATUALIZACAO_DA_SEQUENCIA: Duration = Duration::from_secs(60);
-/// Para o resumo sair logo depois da meia-noite, com o app aberto.
-const GRAVACAO_DOS_RESUMOS: Duration = Duration::from_secs(30);
+/// Para o resumo sair e a lista se renovar logo depois da meia-noite, com o app aberto.
+const VIRADA_DO_DIA: Duration = Duration::from_secs(30);
 const MINUTO_MS: i64 = 60_000;
 const HORA_MS: i64 = 60 * MINUTO_MS;
 /// Um intervalo menor que isto não se vê numa linha de uma hora.
@@ -53,6 +69,18 @@ struct App {
     concluidas: Rc<VecModel<ItemTarefa>>,
     // Mantidos entre atualizações para a lista não ser recriada e o campo de subtarefa não perder o foco.
     subtarefas: RefCell<HashMap<String, Rc<VecModel<ItemSubtarefa>>>>,
+    /// Todas as pendentes, na ordem da lista, inclusive as que o filtro esconde.
+    todas: RefCell<Vec<SharedString>>,
+    filtro: RefCell<Filtro>,
+    repeticoes: Rc<VecModel<SharedString>>,
+    projetos: Rc<VecModel<ItemProjeto>>,
+    habitos: Rc<VecModel<ItemHabito>>,
+    letras: Rc<VecModel<SharedString>>,
+    /// Os dias que a tela de hábitos mostra, do mais antigo até hoje.
+    dias_dos_habitos: RefCell<Vec<String>>,
+    hoje: RefCell<Hoje>,
+    /// O dia em que as tarefas e os hábitos foram lidos pela última vez.
+    dia_da_lista: RefCell<String>,
     horas: Rc<VecModel<SharedString>>,
     partes: Rc<VecModel<ParteDoDia>>,
     usos: Rc<VecModel<ItemUso>>,
@@ -72,54 +100,23 @@ struct App {
 }
 
 pub fn rodar(foco: Foco, instancia: Instancia, na_bandeja: bool) -> Result<(), Box<dyn Error>> {
-    let app = Rc::new(App {
-        foco,
-        instancia,
-        observador: Observador::novo(),
-        principal: JanelaPrincipal::new()?,
-        flutuante: JanelaFlutuante::new()?,
-        quadro: Quadro::novo()?,
-        dias_do_quadro: Cell::new(7),
-        bandeja: Bandeja::new()?,
-        na_bandeja,
-        pendentes: Rc::default(),
-        concluidas: Rc::default(),
-        subtarefas: RefCell::default(),
-        horas: Rc::default(),
-        partes: Rc::default(),
-        usos: Rc::default(),
-        categoria: Cell::new(Categoria::Trabalho),
-        nomes: Rc::default(),
-        acompanhada: RefCell::default(),
-        repetir: RefCell::default(),
-        posicao_flutuante: Cell::default(),
-        cantos_acesos: Cell::default(),
-        rastreando: Cell::default(),
-        resumo_falhou: Cell::default(),
-    });
-    app.ligar_tarefas();
-    app.ligar_registro();
-    app.ligar_ajustes();
-    app.ligar_quadro();
-    app.ligar_janelas();
-    ligar_timer(&app, &app.principal);
-    ligar_timer(&app, &app.flutuante);
-    app.atualizar_tarefas()?;
-    app.atualizar_painel()?;
-    app.atualizar_registro()?;
+    let app = App::novo(foco, instancia, na_bandeja)?;
     app.gravar_resumos();
 
     let _relogios = [
         a_cada(&app, ATUALIZACAO, App::atualizar),
         a_cada(&app, ATUALIZACAO_DO_REGISTRO, |app| {
-            let aberto = app.principal.get_vista() == Vista::Registro && app.principal.window().is_visible();
-            if aberto { Ok(app.atualizar_registro()?) } else { Ok(()) }
+            let no_registro = app.principal.global::<Navegacao>().get_vista() == Vista::Registro;
+            if no_registro && app.principal.window().is_visible() {
+                app.atualizar_registro()?;
+            }
+            Ok(())
         }),
         a_cada(&app, ATUALIZACAO_DO_QUADRO, |app| Ok(app.atualizar_quadro()?)),
         a_cada(&app, ATUALIZACAO_DA_SEQUENCIA, |app| Ok(app.atualizar_sequencia()?)),
-        a_cada(&app, GRAVACAO_DOS_RESUMOS, |app| {
+        a_cada(&app, VIRADA_DO_DIA, |app| {
             app.gravar_resumos();
-            Ok(())
+            Ok(app.virar_o_dia()?)
         }),
     ];
 
@@ -138,56 +135,52 @@ pub fn rodar(foco: Foco, instancia: Instancia, na_bandeja: bool) -> Result<(), B
 }
 
 impl App {
-    fn ligar_tarefas(self: &Rc<Self>) {
-        let tarefas = self.principal.global::<Tarefas>();
-        tarefas.set_pendentes(self.pendentes.clone().into());
-        tarefas.set_concluidas(self.concluidas.clone().into());
-        self.principal.global::<Arrasto>().set_carga(DataTransfer::from(SharedString::from("tarefa")));
-
-        let app = Rc::downgrade(self);
-        tarefas.on_criar(move |titulo| {
-            app.upgrade().is_some_and(|app| app.fazer(Comando::CriarTarefa { titulo: titulo.into() }))
+    fn novo(foco: Foco, instancia: Instancia, na_bandeja: bool) -> Result<Rc<Self>, Box<dyn Error>> {
+        let app = Rc::new(App {
+            foco,
+            instancia,
+            observador: Observador::novo(),
+            principal: JanelaPrincipal::new()?,
+            flutuante: JanelaFlutuante::new()?,
+            quadro: Quadro::novo()?,
+            dias_do_quadro: Cell::new(7),
+            bandeja: Bandeja::new()?,
+            na_bandeja,
+            pendentes: Rc::default(),
+            concluidas: Rc::default(),
+            subtarefas: RefCell::default(),
+            todas: RefCell::default(),
+            filtro: RefCell::default(),
+            repeticoes: Rc::default(),
+            projetos: Rc::default(),
+            habitos: Rc::default(),
+            letras: Rc::default(),
+            dias_dos_habitos: RefCell::default(),
+            hoje: RefCell::default(),
+            dia_da_lista: RefCell::default(),
+            horas: Rc::default(),
+            partes: Rc::default(),
+            usos: Rc::default(),
+            categoria: Cell::new(Categoria::Trabalho),
+            nomes: Rc::default(),
+            acompanhada: RefCell::default(),
+            repetir: RefCell::default(),
+            posicao_flutuante: Cell::default(),
+            cantos_acesos: Cell::default(),
+            rastreando: Cell::default(),
+            resumo_falhou: Cell::default(),
         });
-        let app = Rc::downgrade(self);
-        tarefas.on_criar_subtarefa(move |tarefa_id, titulo| {
-            let comando = Comando::CriarSubtarefa { tarefa_id: tarefa_id.into(), titulo: titulo.into() };
-            app.upgrade().is_some_and(|app| app.fazer(comando))
-        });
-        let app = Rc::downgrade(self);
-        tarefas.on_alternar(move |id, concluir| {
-            let id = id.into();
-            let comando =
-                if concluir { Comando::ConcluirTarefa { id } } else { Comando::ReabrirTarefa { id } };
-            if let Some(app) = app.upgrade() {
-                app.fazer(comando);
-            }
-        });
-        let app = Rc::downgrade(self);
-        tarefas.on_mover(move |id, posicao| {
-            if let Some(app) = app.upgrade() {
-                app.fazer(Comando::MoverTarefa { id: id.into(), posicao: posicao.max(0) as usize });
-            }
-        });
-        let app = Rc::downgrade(self);
-        tarefas.on_excluir(move |id| {
-            if let Some(app) = app.upgrade() {
-                app.fazer(Comando::ExcluirTarefa { id: id.into() });
-            }
-        });
-        let app = Rc::downgrade(self);
-        tarefas.on_focar(move |id| {
-            if let Some(app) = app.upgrade() {
-                let escolha = app.principal.global::<Escolha>();
-                let tarefa_id = id.into();
-                app.focar(match escolha.get_tipo() {
-                    Tipo::Bloco => {
-                        Comando::IniciarBloco { tarefa_id, minutos: escolha.get_minutos().max(0) as u32 }
-                    }
-                    Tipo::Cronometro => Comando::IniciarCronometro { tarefa_id },
-                    _ => Comando::IniciarPomodoro { tarefa_id },
-                });
-            }
-        });
+        app.ligar_tarefas();
+        app.ligar_organizacao();
+        app.ligar_registro();
+        app.ligar_ajustes();
+        app.ligar_quadro();
+        app.ligar_janelas();
+        ligar_timer(&app, &app.principal);
+        ligar_timer(&app, &app.flutuante);
+        app.virar_o_dia()?;
+        app.atualizar_painel()?;
+        Ok(app)
     }
 
     fn ligar_registro(self: &Rc<Self>) {
@@ -202,25 +195,17 @@ impl App {
             app.mostrar_erro(resultado.err());
         }));
         registro.on_alternar_rastreio(ao_chamar(self, App::alternar_rastreio));
-        let app = Rc::downgrade(self);
-        registro.on_abrir_categoria(move |classe| {
-            if let Some(app) = app.upgrade() {
-                app.categoria.set(categoria(classe));
-                let resultado = app.atualizar_categorias();
-                app.mostrar_erro(resultado.err());
-            }
-        });
-        let app = Rc::downgrade(self);
-        registro.on_classificar(move |nome, classe| {
-            let comando = Comando::DefinirCategoria { nome: nome.into(), categoria: categoria(classe) };
-            app.upgrade().is_some_and(|app| app.fazer(comando))
-        });
-        let app = Rc::downgrade(self);
-        registro.on_remover(move |nome| {
-            if let Some(app) = app.upgrade() {
-                app.fazer(Comando::RemoverCategoria { nome: nome.into() });
-            }
-        });
+        registro.on_abrir_categoria(ouvir!(self, |app, classe| {
+            app.categoria.set(categoria(classe));
+            let resultado = app.atualizar_categorias();
+            app.mostrar_erro(resultado.err());
+        }));
+        registro.on_classificar(ouvir!(self, |app, nome, classe| {
+            app.fazer(Comando::DefinirCategoria { nome: nome.into(), categoria: categoria(classe) })
+        }));
+        registro.on_remover(ouvir!(self, |app, nome| {
+            app.fazer(Comando::RemoverCategoria { nome: nome.into() });
+        }));
     }
 
     fn ligar_ajustes(self: &Rc<Self>) {
@@ -244,14 +229,11 @@ impl App {
         dados.on_iniciar_rastreio(ao_chamar(self, |app| {
             app.fazer(Comando::IniciarRastreio);
         }));
-        let app = Rc::downgrade(self);
-        dados.on_escolher_periodo(move |dias| {
-            if let Some(app) = app.upgrade() {
-                app.dias_do_quadro.set(dias.max(1) as u32);
-                let resultado = app.atualizar_quadro();
-                app.mostrar_erro(resultado.err());
-            }
-        });
+        dados.on_escolher_periodo(ouvir!(self, |app, dias| {
+            app.dias_do_quadro.set(dias.max(1) as u32);
+            let resultado = app.atualizar_quadro();
+            app.mostrar_erro(resultado.err());
+        }));
 
         let abrir = |app: &App| {
             let resultado = app.abrir_quadro();
@@ -265,6 +247,7 @@ impl App {
         let app = Rc::downgrade(self);
         self.principal.window().on_close_requested(move || {
             if let Some(app) = app.upgrade() {
+                app.principal.global::<Edicao>().invoke_terminar();
                 app.sair_se_for_a_ultima(&[app.quadro.janela.window()]);
             }
             CloseRequestResponse::HideWindow
@@ -284,6 +267,9 @@ impl App {
             }
             CloseRequestResponse::KeepWindowShown
         });
+        // Se o próprio .slint mudasse `minimized`, o pedido se perderia: com o botão ainda se animando, o Slint
+        // vê no Windows que a janela não está minimizada e desfaz a mudança antes de aplicar.
+        self.flutuante.on_minimizar(ao_chamar(self, |app| app.flutuante.window().set_minimized(true)));
 
         self.bandeja.on_abrir(ao_chamar(self, |app| {
             let resultado = app.abrir();
@@ -320,9 +306,12 @@ impl App {
         let resultado = self.foco.executar(comando);
         let sucesso = resultado.is_ok();
         let resultado = resultado
-            .and_then(|_| self.atualizar_tarefas())
-            .and_then(|_| self.atualizar_painel())
+            // As tarefas mostram o nome do projeto e contam os dias a partir de hoje.
             .and_then(|_| self.atualizar_registro())
+            .and_then(|_| self.atualizar_projetos())
+            .and_then(|_| self.atualizar_tarefas())
+            .and_then(|_| self.atualizar_habitos())
+            .and_then(|_| self.atualizar_painel())
             .and_then(|_| self.atualizar_categorias())
             .and_then(|_| self.atualizar_ajustes())
             .and_then(|_| self.atualizar_quadro())
@@ -353,40 +342,6 @@ impl App {
         }
     }
 
-    fn atualizar_tarefas(&self) -> Result<(), Erro> {
-        let Resposta::Tarefas(tarefas) = self.foco.executar(Comando::ListarTarefas)? else {
-            unreachable!("ListarTarefas sempre devolve Tarefas");
-        };
-        self.subtarefas.borrow_mut().retain(|id, _| tarefas.iter().any(|tarefa| tarefa.id == *id));
-        let (concluidas, pendentes): (Vec<_>, Vec<_>) =
-            tarefas.into_iter().partition(|tarefa| tarefa.concluida_em.is_some());
-        sincronizar(&self.pendentes, pendentes.into_iter().map(|t| self.item(t)).collect());
-        sincronizar(&self.concluidas, concluidas.into_iter().map(|t| self.item(t)).collect());
-        Ok(())
-    }
-
-    fn item(&self, tarefa: Tarefa) -> ItemTarefa {
-        let itens: Vec<_> = tarefa
-            .subtarefas
-            .into_iter()
-            .map(|sub| ItemSubtarefa {
-                id: sub.id.into(),
-                titulo: sub.titulo.into(),
-                concluida: sub.concluida_em.is_some(),
-            })
-            .collect();
-        let feitas = itens.iter().filter(|sub| sub.concluida).count() as i32;
-        let modelo = self.subtarefas.borrow_mut().entry(tarefa.id.clone()).or_default().clone();
-        sincronizar(&modelo, itens);
-        ItemTarefa {
-            id: tarefa.id.into(),
-            titulo: tarefa.titulo.into(),
-            concluida: tarefa.concluida_em.is_some(),
-            feitas,
-            subtarefas: ModelRc::from(modelo),
-        }
-    }
-
     fn atualizar_painel(&self) -> Result<(), Erro> {
         let Resposta::Painel(painel) = self.foco.executar(Comando::ConsultarPainel)? else {
             unreachable!("ConsultarPainel sempre devolve Painel");
@@ -401,7 +356,11 @@ impl App {
         self.atualizar_icone(cantos_acesos(&estado));
 
         let ociosa = estado.fase == Fase::Ociosa;
-        self.flutuante.global::<Timer>().set_estado(estado);
+        let flutuante = self.flutuante.global::<Timer>();
+        if estado.fase == Fase::Completa && flutuante.get_estado().fase != Fase::Completa {
+            self.avisar_quem_minimizou();
+        }
+        flutuante.set_estado(estado);
         if ociosa && self.flutuante.window().is_visible() {
             let resultado = self.sair_do_modo_foco();
             self.mostrar_erro(resultado.err());
@@ -420,11 +379,21 @@ impl App {
         self.flutuante.set_icone(imagem);
     }
 
+    /// Minimizado, o timer não mostra que o tempo acabou.
+    fn avisar_quem_minimizou(&self) {
+        for janela in [self.principal.window(), self.flutuante.window()] {
+            if janela.is_visible() && janela.is_minimized() {
+                piscar(janela);
+            }
+        }
+    }
+
     fn atualizar_registro(&self) -> Result<(), Erro> {
         let Resposta::Dia(dia) = self.foco.executar(Comando::ConsultarDia)? else {
             unreachable!("ConsultarDia sempre devolve Dia");
         };
         self.mostrar_rastreio(dia.rastreando);
+        self.hoje.replace(Hoje::from(&dia));
 
         let registro = self.principal.global::<Registro>();
         registro.set_nota(dia.nota.map(|nota| nota.to_string()).unwrap_or_default().into());
@@ -571,10 +540,16 @@ impl App {
     }
 
     fn entrar_no_modo_foco(&self) -> Result<(), PlatformError> {
-        if let Some(posicao) = self.posicao_flutuante.get().or_else(|| posicao_na_tela(&self.principal)) {
-            self.flutuante.window().set_position(posicao);
+        let flutuante = self.flutuante.window();
+        let posicao = self.posicao_flutuante.get().or_else(|| posicao_na_tela(&self.principal));
+        // Escondida enquanto estava minimizada, ela volta sozinha para onde o usuário a deixou.
+        if !flutuante.is_minimized()
+            && let Some(posicao) = posicao
+        {
+            flutuante.set_position(posicao);
         }
         self.flutuante.show()?;
+        flutuante.set_minimized(false);
         self.principal.hide()
     }
 
@@ -585,6 +560,18 @@ impl App {
         self.principal.show()?;
         self.flutuante.hide()
     }
+}
+
+/// O botão da barra de tarefas pisca até o usuário abrir a janela.
+fn piscar(janela: &slint::Window) {
+    let Some(hwnd) = lugar::identificador(janela) else { return };
+    let aviso = FLASHWINFO {
+        cbSize: size_of::<FLASHWINFO>() as u32,
+        hwnd,
+        dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG,
+        ..Default::default()
+    };
+    let _ = unsafe { FlashWindowEx(&aviso) };
 }
 
 /// O Windows leva as janelas minimizadas para fora da tela; essa posição não serve para reabrir.
@@ -843,6 +830,8 @@ mod tests {
         };
         Dia {
             inicio,
+            data: "2026-06-15".into(),
+            dia_da_semana: 1,
             rastreando: true,
             nota: None,
             foco_ms: 0,

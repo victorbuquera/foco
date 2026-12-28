@@ -1,16 +1,125 @@
-import { ScrollView } from "std-widgets.slint";
 import { Tema, Icones } from "tema.slint";
-import { Timer, Fase } from "estado.slint";
-import { Botao, CampoTexto, Icone } from "componentes.slint";
+import {
+    Timer, Fase, Projetos, Habitos, ItemHabito, Navegacao, Vista, Teclado, Tecla, Destino
+} from "estado.slint";
+import {
+    Adicionar, Bolinha, BotaoIcone, CampoTexto, Clicavel, Etiqueta, Icone, Rolagem
+} from "componentes.slint";
 import { Tarefas, CartaoTarefa } from "tarefas.slint";
 import { PainelTimer, SeletorSessao } from "timer.slint";
+
+component Rotulo inherits Text {
+    color: Tema.texto;
+    font-size: 13px;
+    vertical-alignment: center;
+}
+
+component EtiquetaHabito inherits Etiqueta {
+    in property <ItemHabito> habito;
+    property <color> cor-da-chama: habito.feito-hoje ? Tema.recompensa : Tema.texto-suave;
+    descricao: habito.nome;
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: habito.feito-hoje;
+    clicado => { Habitos.marcar(habito.id, !habito.feito-hoje); }
+
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 15px;
+            height: 15px;
+            border-radius: 5px;
+            border-width: habito.feito-hoje ? 0px : 1.5px;
+            border-color: root.sobre ? Tema.recompensa : #5a5a5a;
+            background: habito.feito-hoje ? Tema.recompensa : transparent;
+            animate background, border-color { duration: 120ms; }
+            if habito.feito-hoje: Icone { desenho: Icones.certo; tamanho: 11px; traco: 3px; cor: Tema.fundo; }
+        }
+    }
+    Rotulo {
+        max-width: 180px;
+        text: habito.nome;
+        color: habito.feito-hoje ? Tema.texto-suave : Tema.texto;
+        overflow: elide;
+    }
+    if habito.sequencia > 0: HorizontalLayout {
+        spacing: 2px;
+        VerticalLayout {
+            alignment: center;
+            Icone { desenho: Icones.chama; cheio: true; cor: root.cor-da-chama; tamanho: 13px; traco: 1px; }
+        }
+        Rotulo { text: habito.sequencia; color: root.cor-da-chama; font-weight: 600; }
+    }
+}
+
+component EtiquetaNova inherits Etiqueta {
+    in property <string> texto;
+    descricao: root.texto;
+    VerticalLayout {
+        alignment: center;
+        Icone { desenho: Icones.mais; cor: Tema.texto-suave; tamanho: 12px; traco: 2.4px; }
+    }
+    Rotulo { text: root.texto; color: root.sobre ? Tema.texto : Tema.texto-suave; }
+}
+
+component Etiquetas inherits FlexboxLayout {
+    horizontal-stretch: 1;
+    spacing: 6px;
+}
+
+// Fica na altura da primeira linha das etiquetas, por mais linhas que elas ocupem.
+component AcaoDasEtiquetas inherits VerticalLayout {
+    in property <string> descricao;
+    in property <string> desenho;
+    in property <length> icone: 16px;
+    in property <color> cor: Tema.texto-suave;
+    callback clicado();
+    alignment: start;
+    BotaoIcone {
+        height: 30px;
+        descricao: root.descricao;
+        desenho: root.desenho;
+        icone: root.icone;
+        cor: root.cor;
+        clicado => { root.clicado(); }
+    }
+}
+
+component Vazio inherits VerticalLayout {
+    in property <string> titulo;
+    in property <string> texto;
+    in property <bool> festa;
+    padding-top: 28px;
+    padding-bottom: 20px;
+    spacing: 6px;
+    Text {
+        text: root.titulo;
+        color: root.festa ? Tema.recompensa : Tema.texto;
+        font-family: Tema.fonte-titulo;
+        font-size: 20px;
+        font-weight: 700;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+    }
+    if root.texto != "": Text {
+        text: root.texto;
+        color: Tema.texto-suave;
+        font-size: 13px;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+    }
+}
 
 export component VistaHoje inherits VerticalLayout {
     in property <string> foco-hoje;
     in property <int> pomodoros-hoje;
     in property <int> concluidas-hoje;
-    property <int> total-hoje: root.concluidas-hoje + Tarefas.pendentes.length;
-    property <bool> mostrar-concluidas;
+    property <int> total-hoje: root.concluidas-hoje + Projetos.pendentes;
+    property <bool> concluidas-a-vista: Tarefas.mostrar-concluidas || Tarefas.busca != "";
+    function descer-para-a-lista() {
+        Tarefas.escolhida = "";
+        Tarefas.andar(Tecla.baixo);
+    }
     spacing: 12px;
 
     VerticalLayout {
@@ -54,92 +163,157 @@ export component VistaHoje inherits VerticalLayout {
     if Timer.estado.fase != Fase.ociosa: PainelTimer { }
     if Timer.estado.fase == Fase.ociosa: SeletorSessao { }
 
-    HorizontalLayout {
-        spacing: 8px;
-        campo := CampoTexto {
-            dica: "O que você vai fazer?";
-            enviado(texto) => { Tarefas.criar(texto) }
-        }
-        Botao {
-            texto: "Adicionar";
-            cor: Tema.foco;
-            cor-texto: Tema.fundo;
-            clicado => { campo.enviar(); }
-        }
+    Adicionar {
+        dica: Projetos.filtro == "" ? "O que você vai fazer?" : "Nova tarefa em " + Projetos.nome-do-filtro;
+        destino: Destino.nova-tarefa;
+        enviado(texto) => { Tarefas.criar(texto) }
+        desceu => { root.descer-para-a-lista(); }
     }
 
-    rolagem := ScrollView {
-        vertical-stretch: 1;
-        horizontal-scrollbar-policy: always-off;
-        content-width: self.visible-width;
-        VerticalLayout {
-            width: rolagem.visible-width;
-            alignment: start;
-            spacing: 8px;
-            padding-top: 2px;
-            padding-bottom: 16px;
+    Rolagem {
+        acima: 2px;
+        entre: 8px;
 
-            if Tarefas.pendentes.length == 0: VerticalLayout {
-                padding-top: 28px;
-                padding-bottom: 20px;
-                spacing: 6px;
-                Text {
-                    text: root.concluidas-hoje > 0 ? "Lista zerada" : "Nenhuma tarefa ainda";
-                    color: root.concluidas-hoje > 0 ? Tema.recompensa : Tema.texto;
-                    font-family: Tema.fonte-titulo;
-                    font-size: 20px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                }
-                Text {
-                    text: root.concluidas-hoje > 0 ? "Você fez tudo o que planejou." : "Escreva a primeira acima e aperte o play para focar nela.";
-                    color: Tema.texto-suave;
-                    font-size: 13px;
-                    wrap: word-wrap;
-                    horizontal-alignment: center;
-                }
+        if Habitos.lista.length > 0: HorizontalLayout {
+            spacing: 4px;
+            Etiquetas {
+                for habito in Habitos.lista: EtiquetaHabito { habito: habito; }
             }
-
-            for tarefa[i] in Tarefas.pendentes: CartaoTarefa {
-                tarefa: tarefa;
-                indice: i;
-                total: Tarefas.pendentes.length;
+            AcaoDasEtiquetas {
+                descricao: "Editar hábitos";
+                desenho: Icones.lapis;
+                clicado => { Navegacao.ir(Vista.habitos); }
             }
+        }
 
-            if Tarefas.concluidas.length > 0: Rectangle {
-                height: 36px;
-                accessible-role: button;
-                accessible-label: "Mostrar concluídas";
-                accessible-action-default => { root.mostrar-concluidas = !root.mostrar-concluidas; }
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.mostrar-concluidas = !root.mostrar-concluidas; }
+        HorizontalLayout {
+            spacing: 4px;
+            Etiquetas {
+                if Projetos.lista.length > 0: Etiqueta {
+                    descricao: "Todas as tarefas";
+                    ativa: Projetos.filtro == "";
+                    clicado => { Projetos.filtrar(""); }
+                    Rotulo { text: "Todas"; }
+                    Rotulo { text: Projetos.pendentes; color: Tema.texto-suave; }
                 }
-                HorizontalLayout {
-                    padding-left: 8px;
-                    spacing: 8px;
-                    alignment: start;
+                for projeto in Projetos.lista: Etiqueta {
+                    descricao: "Só " + projeto.nome;
+                    ativa: Projetos.filtro == projeto.id;
+                    clicado => { Projetos.filtrar(self.ativa ? "" : projeto.id); }
                     VerticalLayout {
                         alignment: center;
-                        Icone {
-                            desenho: Icones.abrir;
-                            cor: Tema.texto-suave;
-                            tamanho: 14px;
-                            transform-rotation: root.mostrar-concluidas ? 0deg : -90deg;
-                            animate transform-rotation { duration: 160ms; }
-                        }
+                        Bolinha { cor: projeto.cor; }
                     }
-                    Text {
-                        text: "Concluídas (\{Tarefas.concluidas.length})";
-                        color: Tema.texto-suave;
-                        font-size: 13px;
-                        vertical-alignment: center;
+                    Rotulo {
+                        max-width: 180px;
+                        text: projeto.nome;
+                        overflow: elide;
+                    }
+                    Rotulo { text: projeto.pendentes; color: Tema.texto-suave; }
+                }
+                if Projetos.lista.length == 0: EtiquetaNova {
+                    texto: "Projeto";
+                    clicado => {
+                        Navegacao.ir(Vista.projetos);
+                        Teclado.destino = Destino.novo-projeto;
+                    }
+                }
+                if Habitos.lista.length == 0: EtiquetaNova {
+                    texto: "Hábito";
+                    clicado => {
+                        Navegacao.ir(Vista.habitos);
+                        Teclado.destino = Destino.novo-habito;
                     }
                 }
             }
-            if root.mostrar-concluidas: VerticalLayout {
-                for tarefa in Tarefas.concluidas: CartaoTarefa { tarefa: tarefa; }
+            AcaoDasEtiquetas {
+                descricao: Tarefas.buscando ? "Fechar a busca" : "Buscar";
+                desenho: Icones.lupa;
+                icone: 18px;
+                cor: Tarefas.buscando ? Tema.texto : Tema.texto-suave;
+                clicado => {
+                    if (Tarefas.buscando) {
+                        Tarefas.fechar-busca();
+                    } else {
+                        Tarefas.abrir-busca();
+                    }
+                }
             }
+            if Projetos.lista.length > 0: AcaoDasEtiquetas {
+                descricao: "Editar projetos";
+                desenho: Icones.lapis;
+                clicado => { Navegacao.ir(Vista.projetos); }
+            }
+        }
+
+        if Tarefas.buscando: HorizontalLayout {
+            spacing: 4px;
+            CampoTexto {
+                height: 36px;
+                dica: "Buscar tarefa ou subtarefa";
+                texto: Tarefas.busca;
+                destino: Destino.busca;
+                editado(texto) => { Tarefas.buscar(texto); }
+                desceu => { root.descer-para-a-lista(); }
+            }
+            VerticalLayout {
+                alignment: center;
+                BotaoIcone {
+                    descricao: "Fechar a busca";
+                    desenho: Icones.fechar;
+                    clicado => { Tarefas.fechar-busca(); }
+                }
+            }
+        }
+
+        if Tarefas.pendentes.length == 0 && Tarefas.busca != "": Vazio {
+            titulo: Tarefas.concluidas.length == 0 ? "Nada encontrado" : "Só entre as concluídas";
+        }
+        if Tarefas.pendentes.length == 0 && Tarefas.busca == "" && Projetos.filtro != "": Vazio {
+            festa: Tarefas.concluidas.length > 0;
+            titulo: (self.festa ? "Tudo feito em " : "Nenhuma tarefa em ") + Projetos.nome-do-filtro;
+            texto: self.festa ? "" : "O que você escrever acima já entra neste projeto.";
+        }
+        if Tarefas.pendentes.length == 0 && Tarefas.busca == "" && Projetos.filtro == "": Vazio {
+            festa: root.concluidas-hoje > 0;
+            titulo: self.festa ? "Lista zerada" : "Nenhuma tarefa ainda";
+            texto: self.festa ? "Você fez tudo o que planejou." : "Escreva a primeira acima e aperte o play para focar nela.";
+        }
+
+        for tarefa[i] in Tarefas.pendentes: CartaoTarefa {
+            tarefa: tarefa;
+            indice: i;
+            total: Tarefas.pendentes.length;
+        }
+
+        if Tarefas.concluidas.length > 0: Clicavel {
+            height: 36px;
+            descricao: "Mostrar concluídas";
+            clicado => { Tarefas.mostrar-concluidas = !Tarefas.mostrar-concluidas; }
+            HorizontalLayout {
+                padding-left: 8px;
+                spacing: 8px;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    Icone {
+                        desenho: Icones.abrir;
+                        cor: Tema.texto-suave;
+                        tamanho: 14px;
+                        transform-rotation: root.concluidas-a-vista ? 0deg : -90deg;
+                        animate transform-rotation { duration: 160ms; }
+                    }
+                }
+                Text {
+                    text: "Concluídas (\{Tarefas.concluidas.length})";
+                    color: Tema.texto-suave;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if root.concluidas-a-vista: VerticalLayout {
+            for tarefa in Tarefas.concluidas: CartaoTarefa { tarefa: tarefa; }
         }
     }
 }

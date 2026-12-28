@@ -1,18 +1,40 @@
 import { Tema, Icones } from "tema.slint";
 import { Timer, Fase, Tipo } from "estado.slint";
-import { BotaoIcone, Botao, BarraEnergia, Relogio, Cores } from "componentes.slint";
+import { BotaoIcone, Botao, BarraEnergia, Relogio, Cores, Escopo } from "componentes.slint";
 
 export component JanelaFlutuante inherits Window {
     property <bool> completa: Timer.estado.fase == Fase.completa;
     in property <image> icone;
+    callback minimizar();
     title: "Foco";
     icon: root.icone;
     no-frame: true;
     always-on-top: true;
     background: transparent;
     default-font-family: Tema.fonte-texto;
-    width: 440px;
+    width: 472px;
     height: 92px;
+    forward-focus: raiz;
+
+    public function recolher-foco() { raiz.focus(); }
+
+    raiz := Escopo {
+        KeyBinding {
+            keys: @keys(Control + P);
+            enabled: !raiz.repetindo;
+            activated => { Timer.alternar-pausa(); }
+        }
+        KeyBinding {
+            keys: @keys(Control + E);
+            enabled: !raiz.repetindo;
+            activated => { Timer.terminar(); }
+        }
+        KeyBinding {
+            keys: @keys(Control + M);
+            enabled: !raiz.repetindo;
+            activated => { Timer.sair-do-modo-foco(); }
+        }
+    }
 
     Rectangle {
         border-radius: 14px;
@@ -100,6 +122,14 @@ export component JanelaFlutuante inherits Window {
                             desenho: Icones.certo;
                             cor-sobre: Tema.recompensa;
                             clicado => { Timer.concluir-tarefa(); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        BotaoIcone {
+                            descricao: "Minimizar";
+                            desenho: Icones.menos;
+                            clicado => { root.minimizar(); }
                         }
                     }
                     VerticalLayout {

@@ -148,6 +148,43 @@ const MIGRACOES: &[&str] = &["
         WHERE sessao_id IN (SELECT id FROM sessoes WHERE tipo = 'automatica');
     DROP INDEX atividades_por_fim;
     CREATE INDEX atividades_por_fim ON atividades(encerrada_em, automatica, categoria, iniciada_em);
+", "
+    CREATE TABLE projetos (
+        id        TEXT PRIMARY KEY NOT NULL,
+        nome      TEXT NOT NULL,
+        cor       INTEGER NOT NULL CHECK (cor BETWEEN 0 AND 7),
+        criado_em INTEGER NOT NULL
+    ) STRICT;
+    ALTER TABLE tarefas ADD COLUMN projeto_id TEXT REFERENCES projetos(id) ON DELETE SET NULL;
+    CREATE INDEX tarefas_por_projeto ON tarefas(projeto_id);
+
+    -- Um bit por dia, a partir do domingo.
+    ALTER TABLE tarefas ADD COLUMN dias_da_semana INTEGER CHECK (dias_da_semana BETWEEN 1 AND 127);
+    ALTER TABLE tarefas ADD COLUMN dia_do_mes INTEGER
+        CHECK (dia_do_mes BETWEEN 1 AND 31) CHECK (dia_do_mes IS NULL OR dias_da_semana IS NULL);
+    ALTER TABLE tarefas ADD COLUMN volta_em INTEGER CHECK (volta_em IS NULL OR concluida_em IS NOT NULL);
+    CREATE INDEX tarefas_que_voltam ON tarefas(volta_em) WHERE volta_em IS NOT NULL;
+
+    -- As conclusões das tarefas que já voltaram para a lista. A que ainda vale fica em tarefas.
+    CREATE TABLE conclusoes (
+        tarefa_id    TEXT NOT NULL REFERENCES tarefas(id) ON DELETE CASCADE,
+        concluida_em INTEGER NOT NULL,
+        PRIMARY KEY (tarefa_id, concluida_em)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX conclusoes_por_data ON conclusoes(concluida_em);
+
+    CREATE TABLE habitos (
+        id        TEXT PRIMARY KEY NOT NULL,
+        nome      TEXT NOT NULL,
+        criado_em INTEGER NOT NULL
+    ) STRICT;
+    -- O dia é o do calendário local, como em 2026-12-27.
+    CREATE TABLE habitos_feitos (
+        habito_id TEXT NOT NULL REFERENCES habitos(id) ON DELETE CASCADE,
+        dia       TEXT NOT NULL,
+        PRIMARY KEY (habito_id, dia)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX habitos_feitos_por_dia ON habitos_feitos(dia);
 "];
 
 pub fn abrir(caminho: &Path) -> rusqlite::Result<Connection> {
@@ -239,6 +276,28 @@ mod tests {
             assert_eq!(antes.len(), versao);
             assert_eq!(ler(&conn), antes);
         }
+    }
+
+    #[test]
+    fn migra_tarefas_sem_projeto_nem_repeticao() {
+        let conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRACOES[..5] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO tarefas (id, titulo, criada_em, concluida_em, pai_id, posicao)
+                 VALUES ('a', 'A', 1, NULL, NULL, 3), ('b', 'B', 2, 9, 'a', 0);
+             PRAGMA user_version = 5;",
+        )
+        .unwrap();
+
+        let conn = preparar(conn).unwrap();
+        let sql = "SELECT concat_ws('|', id, titulo, criada_em, ifnull(concluida_em, '-'), ifnull(pai_id, '-'),
+                          posicao, ifnull(coalesce(projeto_id, dias_da_semana, dia_do_mes, volta_em), '-'))
+                   FROM tarefas ORDER BY id";
+        let linhas: Vec<String> =
+            conn.prepare(sql).unwrap().query_map([], |l| l.get(0)).unwrap().map(Result::unwrap).collect();
+        assert_eq!(linhas, ["a|A|1|-|-|3|-", "b|B|2|9|a|0|-"]);
     }
 
     #[test]

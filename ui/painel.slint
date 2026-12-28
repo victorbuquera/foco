@@ -757,7 +757,7 @@ export component JanelaPainel inherits Window {
                         for dias in [7, 30]: Opcao {
                             texto: dias + " dias";
                             ativa: root.periodo.dias == dias;
-                            clicada => { DadosDoPainel.escolher-periodo(dias); }
+                            clicado => { DadosDoPainel.escolher-periodo(dias); }
                         }
                     }
                 }

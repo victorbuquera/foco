@@ -1,5 +1,8 @@
+import { ScrollView } from "std-widgets.slint";
 import { Tema, Icones } from "tema.slint";
-import { Timer, Fase, Tipo, Registro, Classe } from "estado.slint";
+import {
+    Timer, Fase, Tipo, Registro, Classe, Projetos, Teclado, Destino, Navegacao
+} from "estado.slint";
 
 export component Icone inherits Rectangle {
     in property <string> desenho;
@@ -23,6 +26,62 @@ export component Icone inherits Rectangle {
     }
 }
 
+// Em volta de tudo numa janela: é por aqui que os atalhos dela valem com o foco em qualquer lugar.
+export component Escopo inherits FocusScope {
+    // Segurar a tecla repete o aviso, e um atalho só pode valer uma vez.
+    out property <bool> repetindo;
+    property <Fase> fase: Timer.estado.fase;
+    // Quando a sessão acaba sozinha, os botões dela somem com o foco junto.
+    changed fase => {
+        if (Teclado.num-botao) {
+            Teclado.recolher();
+        }
+    }
+    focus-gained => {
+        Teclado.na-janela = true;
+        Teclado.num-botao = false;
+    }
+    focus-lost => { Teclado.na-janela = false; }
+    capture-key-pressed(evento) => {
+        root.repetindo = evento.repeat;
+        reject
+    }
+}
+
+// Recebe o foco pelo Tab e aciona com Enter ou Espaço.
+component Acionador inherits FocusScope {
+    callback acionado();
+    property <bool> acionando;
+    focus-on-click: false;
+    focus-gained => { Teclado.num-botao = true; }
+    focus-lost(razao) => {
+        // Com outra janela na frente, o foco desta continua guardado no botão.
+        if (razao != FocusReason.window-activation) {
+            Teclado.num-botao = false;
+        }
+    }
+    key-pressed(evento) => {
+        if (evento.repeat || evento.modifiers.control || evento.modifiers.alt
+            || (evento.text != Key.Return && evento.text != Key.Space)) {
+            return reject;
+        }
+        Teclado.recolher();
+        root.acionando = true;
+        root.acionado();
+        accept
+    }
+    // Só é criado se quem foi acionado continua na tela. Se sumiu, o foco fica com a janela,
+    // porque as teclas não chegam a ninguém quando o dono do foco não existe mais.
+    if root.acionando: Rectangle {
+        init => {
+            root.acionando = false;
+            if (Teclado.na-janela) {
+                root.focus();
+            }
+        }
+    }
+}
+
 export component Clicavel inherits Rectangle {
     in property <string> descricao;
     in property <length> raio: 8px;
@@ -35,15 +94,8 @@ export component Clicavel inherits Rectangle {
     accessible-label: root.descricao;
     accessible-action-default => { root.clicado(); }
 
-    teclado := FocusScope {
-        focus-on-click: false;
-        key-pressed(evento) => {
-            if (evento.text == Key.Return || evento.text == Key.Space) {
-                root.clicado();
-                return accept;
-            }
-            reject
-        }
+    teclado := Acionador {
+        acionado => { root.clicado(); }
     }
 
     toque := TouchArea {
@@ -78,6 +130,23 @@ export component BotaoIcone inherits Clicavel {
         cor: root.sobre ? root.cor-sobre : root.cor;
         transform-rotation: root.giro;
         animate transform-rotation { duration: 160ms; easing: ease-out; }
+    }
+}
+
+export component BotaoTexto inherits Clicavel {
+    in property <string> texto;
+    in property <color> cor: Tema.texto-suave;
+    in property <color> cor-sobre: Tema.texto;
+    in property <length> tamanho-fonte: 12px;
+    descricao: root.texto;
+    width: rotulo.preferred-width + 16px;
+    height: 32px;
+    background: root.sobre ? Tema.superficie-alta : transparent;
+    animate background { duration: 120ms; }
+    rotulo := Text {
+        text: root.texto;
+        font-size: root.tamanho-fonte;
+        color: root.sobre ? root.cor-sobre : root.cor;
     }
 }
 
@@ -143,15 +212,8 @@ export component Caixa inherits Rectangle {
     accessible-label: root.titulo;
     accessible-action-default => { root.alternada(); }
 
-    teclado := FocusScope {
-        focus-on-click: false;
-        key-pressed(evento) => {
-            if (evento.text == Key.Space || evento.text == Key.Return) {
-                root.alternada();
-                return accept;
-            }
-            reject
-        }
+    teclado := Acionador {
+        acionado => { root.alternada(); }
     }
 
     Rectangle {
@@ -180,14 +242,30 @@ export component CampoTexto inherits Rectangle {
     in property <string> dica;
     in property <length> tamanho-fonte: 14px;
     in-out property <string> texto <=> entrada.text;
+    in property <Destino> destino;
+    property <bool> chamado: root.destino != Destino.nenhum && Teclado.destino == root.destino;
     // Devolve true quando o texto foi aceito e o campo pode ser limpo.
     callback enviado(string) -> bool;
+    callback editado(string);
+    // A seta para baixo, que num campo de uma linha não faz nada.
+    callback desceu();
     public function enviar() {
         if (root.enviado(entrada.text)) {
             entrada.text = "";
         }
         entrada.focus();
     }
+    function atender() {
+        if (root.chamado) {
+            Teclado.destino = Destino.nenhum;
+            entrada.focus();
+            if (root.destino == Destino.busca) {
+                entrada.select-all();
+            }
+        }
+    }
+    init => { root.atender(); }
+    changed chamado => { root.atender(); }
 
     height: 40px;
     horizontal-stretch: 1;
@@ -220,26 +298,46 @@ export component CampoTexto inherits Rectangle {
         selection-foreground-color: Tema.fundo;
         accessible-label: root.dica;
         accepted => { root.enviar(); }
+        edited => { root.editado(self.text); }
+        key-pressed(evento) => {
+            if (evento.text == Key.DownArrow) {
+                root.desceu();
+                return accept;
+            }
+            reject
+        }
     }
 }
 
-export component Opcao inherits Rectangle {
+export component Adicionar inherits HorizontalLayout {
+    in property <string> dica;
+    in property <Destino> destino;
+    callback enviado(string) -> bool;
+    callback desceu();
+    spacing: 8px;
+    campo := CampoTexto {
+        dica: root.dica;
+        destino: root.destino;
+        enviado(texto) => { root.enviado(texto) }
+        desceu => { root.desceu(); }
+    }
+    Botao {
+        texto: "Adicionar";
+        cor: Tema.foco;
+        cor-texto: Tema.fundo;
+        clicado => { campo.enviar(); }
+    }
+}
+
+export component Opcao inherits Clicavel {
     in property <bool> ativa;
     in property <string> texto;
-    callback clicada();
+    descricao: root.texto;
     horizontal-stretch: 1;
     height: 34px;
-    border-radius: 8px;
     background: root.ativa ? Tema.superficie-alta : transparent;
     animate background { duration: 120ms; }
-    accessible-role: button;
-    accessible-label: root.texto;
     accessible-checked: root.ativa;
-    accessible-action-default => { root.clicada(); }
-    TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicada(); }
-    }
     Text {
         text: root.texto;
         color: root.ativa ? Tema.texto : Tema.texto-suave;
@@ -266,6 +364,12 @@ export component Interruptor inherits Rectangle {
     }
 }
 
+// Em volta de quem o teclado escolheu na lista.
+export component Contorno inherits Rectangle {
+    border-width: 2px;
+    border-color: Tema.texto;
+}
+
 export component Titulo inherits Text {
     color: Tema.texto;
     font-family: Tema.fonte-titulo;
@@ -280,6 +384,97 @@ export component Marca inherits Rectangle {
     height: 8px;
     border-radius: 2px;
     background: Registro.cor(root.classe);
+}
+
+// Sempre ao lado do nome: a cor sozinha não diz qual é o projeto.
+export component Bolinha inherits Rectangle {
+    in property <int> cor;
+    in property <length> tamanho: 8px;
+    width: root.tamanho;
+    height: root.tamanho;
+    border-radius: root.tamanho / 2;
+    background: Projetos.cores[root.cor];
+}
+
+export component Etiqueta inherits Clicavel {
+    in property <bool> ativa;
+    width: conteudo.preferred-width;
+    height: 30px;
+    background: root.ativa ? Tema.superficie-alta : root.sobre ? Tema.superficie : transparent;
+    border-width: 1px;
+    border-color: root.ativa ? Tema.neutro : Tema.borda;
+    animate background, border-color { duration: 120ms; }
+    conteudo := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        @children
+    }
+}
+
+// Abre um menu, que quem usa declara em volta.
+export component BotaoMenu inherits Clicavel {
+    in property <string> texto;
+    descricao: root.texto;
+    height: 30px;
+    background: root.sobre ? Tema.borda : Tema.superficie-alta;
+    animate background { duration: 120ms; }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 6px;
+        @children
+        Text {
+            horizontal-stretch: 1;
+            min-width: 20px;
+            text: root.texto;
+            color: Tema.texto;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            Icone { desenho: Icones.abrir; cor: Tema.texto-suave; tamanho: 11px; }
+        }
+    }
+}
+
+// A lista de uma tela. A barra fica na margem da janela: em cima da lista, ela tomaria os cliques de
+// quem está na ponta da linha.
+export component Rolagem inherits Rectangle {
+    in property <length> entre;
+    in property <length> acima;
+    min-height: 50px;
+    vertical-stretch: 1;
+    ScrollView {
+        x: 0px;
+        width: parent.width + 14px;
+        horizontal-scrollbar-policy: always-off;
+        content-width: self.visible-width;
+        VerticalLayout {
+            x: 0px;
+            width: root.width;
+            alignment: start;
+            spacing: root.entre;
+            padding-top: root.acima;
+            padding-bottom: 16px;
+            @children
+        }
+    }
+}
+
+// Alto de uma tela que se abre por dentro de outra.
+export component Cabecalho inherits HorizontalLayout {
+    in property <string> titulo;
+    spacing: 6px;
+    alignment: start;
+    BotaoIcone {
+        descricao: "Voltar";
+        desenho: Icones.voltar;
+        clicado => { Navegacao.voltar(); }
+    }
+    Titulo { text: root.titulo; }
 }
 
 export component Total inherits HorizontalLayout {

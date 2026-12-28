@@ -98,7 +98,7 @@ pub struct Sequencia {
 pub(crate) struct Data {
     /// Como em "2026-12-27".
     pub texto: String,
-    dia_da_semana: u32,
+    pub dia_da_semana: u32,
     pub inicio: i64,
     pub fim: i64,
 }
@@ -199,7 +199,8 @@ impl Foco {
     pub(crate) fn historico(&self) -> Result<Vec<Data>, Erro> {
         let primeiro: Option<i64> = self.conn.query_row(
             "SELECT min(quando) FROM (SELECT min(iniciada_em) AS quando FROM sessoes
-                                      UNION ALL SELECT min(concluida_em) FROM tarefas)",
+                                      UNION ALL SELECT min(concluida_em) FROM tarefas
+                                      UNION ALL SELECT min(concluida_em) FROM conclusoes)",
             [],
             |linha| linha.get(0),
         )?;

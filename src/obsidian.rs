@@ -8,7 +8,7 @@ use std::path::Path;
 use crate::categorias::Categoria;
 use crate::comandos::{Ajustes, Erro, Foco};
 use crate::resumo::{Balanco, Data, TempoDaTarefa, horario_da_faixa, melhor_trecho};
-use crate::texto::{contar, duracao_curta, tempo_de_uso};
+use crate::texto::{contar, duracao_curta, enumerar, tempo_de_uso};
 
 const PASTA: &str = "Diário";
 const SECAO: &str = "## Resumo do Foco";
@@ -60,7 +60,9 @@ impl Foco {
     /// Nulo se não aconteceu nada que valha a pena contar.
     fn resumo_do_dia(&self, dia: &Data) -> Result<Option<String>, Erro> {
         let balanco = self.balanco(dia.inicio, dia.fim)?;
-        if balanco.foco_ms.max(balanco.distracao_ms) < MINIMO_MS && balanco.tarefas_concluidas == 0 {
+        let habitos: Vec<_> = self.habitos_do_dia(dia)?.iter().map(|nome| literal(nome)).collect();
+        let sem_tempo = balanco.foco_ms.max(balanco.distracao_ms) < MINIMO_MS;
+        if sem_tempo && balanco.tarefas_concluidas == 0 && habitos.is_empty() {
             return Ok(None);
         }
 
@@ -69,6 +71,9 @@ impl Foco {
             let (de, ate) = (horario_da_faixa(faixas.start), horario_da_faixa(faixas.end));
             let foco = duracao_curta(foco_ms);
             _ = writeln!(texto, "- **Melhor trecho:** {de} a {ate}, com {foco} de foco");
+        }
+        if !habitos.is_empty() {
+            _ = writeln!(texto, "- **Hábitos:** {}", enumerar(&habitos));
         }
 
         let mut em_foco = self.tempo_por_tarefa(dia.inicio, dia.fim)?;

@@ -3,8 +3,13 @@ import { Tema } from "tema.slint";
 export enum Fase { ociosa, rodando, pausada, completa }
 export enum Tipo { pomodoro, bloco, cronometro, descanso }
 
-export enum Vista { hoje, registro, categorias, ajustes }
+export enum Vista { hoje, registro, categorias, ajustes, projetos, habitos, atalhos }
 export enum Classe { trabalho, distracao, neutro, ignorado }
+// Os campos que recebem o foco de longe, por um atalho ou por um botão de outra tela.
+export enum Destino { nenhum, nova-tarefa, nova-subtarefa, busca, novo-projeto, novo-habito }
+export enum Tecla {
+    cima, baixo, esquerda, direita, abrir, concluir, focar, subir, descer, excluir, nova-subtarefa
+}
 
 export struct ItemSubtarefa {
     id: string,
@@ -16,8 +21,35 @@ export struct ItemTarefa {
     id: string,
     titulo: string,
     concluida: bool,
+    projeto-id: string,
+    projeto: string,
+    cor: int,
+    // Como em "seg, qua e sex". Vazio quando a tarefa não se repete.
+    repete: string,
+    // Um bit por dia, a partir do domingo.
+    dias-da-semana: int,
+    dia-do-mes: int,
+    // Como em "volta amanhã".
+    volta: string,
     feitas: int,
     subtarefas: [ItemSubtarefa],
+}
+
+export struct ItemProjeto {
+    id: string,
+    nome: string,
+    cor: int,
+    pendentes: int,
+}
+
+export struct ItemHabito {
+    id: string,
+    nome: string,
+    feito-hoje: bool,
+    sequencia: int,
+    recorde: int,
+    // Um bit por dia, do mais antigo dos últimos sete até hoje.
+    feitos: int,
 }
 
 export struct EstadoTimer {
@@ -47,6 +79,21 @@ export global Timer {
     callback dispensar();
     callback entrar-no-modo-foco();
     callback sair-do-modo-foco();
+
+    public function alternar-pausa() {
+        if (root.estado.fase == Fase.rodando) {
+            root.pausar();
+        } else if (root.estado.fase == Fase.pausada) {
+            root.retomar();
+        }
+    }
+    public function terminar() {
+        if (root.estado.fase == Fase.completa) {
+            root.dispensar();
+        } else if (root.estado.fase != Fase.ociosa) {
+            root.encerrar();
+        }
+    }
 }
 
 export struct ItemUso {
@@ -70,6 +117,99 @@ export global Ajustes {
     callback abrir();
     callback alternar-inicio();
     callback alternar-resumo();
+}
+
+export global Teclado {
+    // O foco está na janela, e não num campo ou num botão.
+    in-out property <bool> na-janela;
+    in-out property <bool> num-botao;
+    // Quem está escolhida na lista só aparece, e só obedece às teclas, depois que o teclado mexeu nela.
+    in-out property <bool> em-uso;
+    // O campo que recebe o foco assim que estiver na tela.
+    in-out property <Destino> destino;
+    // Devolve o foco à janela. Quem some da tela com o foco leva os atalhos junto.
+    callback recolher();
+}
+
+export global Navegacao {
+    in-out property <Vista> vista;
+    property <Vista> antes-das-categorias: Vista.registro;
+    property <Vista> antes-dos-atalhos;
+
+    public function ir(destino: Vista) {
+        if (destino == Vista.categorias) {
+            root.antes-das-categorias = root.vista;
+        }
+        if (destino == Vista.atalhos) {
+            root.antes-dos-atalhos = root.vista;
+        }
+        root.mostrar(destino);
+    }
+    public function voltar() {
+        if (root.vista == Vista.categorias) {
+            root.mostrar(root.antes-das-categorias);
+        } else if (root.vista == Vista.atalhos) {
+            root.mostrar(root.antes-dos-atalhos);
+        } else if (root.vista == Vista.projetos || root.vista == Vista.habitos) {
+            root.mostrar(Vista.hoje);
+        }
+    }
+    function mostrar(destino: Vista) {
+        Edicao.terminar();
+        Teclado.recolher();
+        root.vista = destino;
+        if (destino == Vista.registro) {
+            Registro.abrir();
+        }
+    }
+}
+
+// O nome de projeto ou de hábito que está sendo escrito e ainda não foi gravado.
+export global Edicao {
+    in-out property <string> id;
+    in-out property <string> nome;
+    callback gravar(string, string);
+    public function terminar() {
+        if (root.id != "") {
+            root.gravar(root.id, root.nome);
+            root.id = "";
+        }
+    }
+}
+
+export global Projetos {
+    in property <[ItemProjeto]> lista;
+    // O id do projeto que filtra a lista de tarefas. Vazio quando aparecem todas.
+    in property <string> filtro;
+    in property <string> nome-do-filtro;
+    // Quantas tarefas há para fazer, com ou sem projeto.
+    in property <int> pendentes;
+    callback criar(string) -> bool;
+    callback mudar-cor(string, int);
+    callback excluir(string);
+    callback filtrar(string);
+
+    // Nesta ordem, duas vizinhas nunca se confundem, nem para quem é daltônico.
+    out property <[color]> cores: [
+        #9887ef, #0aac23, #e24d8b, #d28e05, #00a888, #e76624, #338ced, #eb6263
+    ];
+}
+
+export global Habitos {
+    in property <[ItemHabito]> lista;
+    // A inicial de cada um dos últimos sete dias.
+    in property <[string]> letras;
+    callback criar(string) -> bool;
+    callback marcar(string, bool);
+    // O dia vai de 0, o mais antigo, a 6, hoje.
+    callback marcar-dia(string, int, bool);
+    callback excluir(string);
+}
+
+export global Bits {
+    public pure function ligado(bits: int, indice: int) -> bool {
+        Math.mod(Math.floor(bits / Math.pow(2, indice)), 2) == 1
+    }
 }
 
 export global Registro {

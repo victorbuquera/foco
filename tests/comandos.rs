@@ -1,15 +1,15 @@
-use foco::comandos::{Comando, Erro, Foco, Resposta, Tarefa};
+use foco::comandos::{Comando, Erro, Filtro, Foco, Resposta, Tarefa};
 use serde_json::json;
 
 fn criar(foco: &Foco, titulo: &str) -> Tarefa {
-    match foco.executar(Comando::CriarTarefa { titulo: titulo.into() }) {
+    match foco.executar(Comando::CriarTarefa { titulo: titulo.into(), projeto_id: None }) {
         Ok(Resposta::TarefaCriada(tarefa)) => tarefa,
         outra => panic!("resposta inesperada: {outra:?}"),
     }
 }
 
 fn listar(foco: &Foco) -> Vec<Tarefa> {
-    match foco.executar(Comando::ListarTarefas) {
+    match foco.executar(Comando::ListarTarefas(Filtro::default())) {
         Ok(Resposta::Tarefas(tarefas)) => tarefas,
         outra => panic!("resposta inesperada: {outra:?}"),
     }
@@ -38,7 +38,7 @@ fn remove_espacos_em_volta_do_titulo() {
 #[test]
 fn recusa_titulo_em_branco() {
     let foco = Foco::em_memoria().unwrap();
-    let resultado = foco.executar(Comando::CriarTarefa { titulo: "   ".into() });
+    let resultado = foco.executar(Comando::CriarTarefa { titulo: "   ".into(), projeto_id: None });
     assert!(matches!(resultado, Err(Erro::TituloVazio)));
     assert!(listar(&foco).is_empty());
 }

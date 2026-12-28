@@ -17,7 +17,7 @@ export component SeletorSessao inherits Rectangle {
         Opcao {
             texto: "Pomodoro";
             ativa: Escolha.tipo == Tipo.pomodoro;
-            clicada => { Escolha.tipo = Tipo.pomodoro; }
+            clicado => { Escolha.tipo = Tipo.pomodoro; }
         }
         Rectangle {
             horizontal-stretch: 1.4;
@@ -25,7 +25,7 @@ export component SeletorSessao inherits Rectangle {
                 width: 100%;
                 texto: Escolha.tipo == Tipo.bloco ? "\{Escolha.minutos} min" : "Bloco";
                 ativa: Escolha.tipo == Tipo.bloco;
-                clicada => { Escolha.tipo = Tipo.bloco; }
+                clicado => { Escolha.tipo = Tipo.bloco; }
             }
             if Escolha.tipo == Tipo.bloco: BotaoIcone {
                 x: 3px;
@@ -45,7 +45,7 @@ export component SeletorSessao inherits Rectangle {
         Opcao {
             texto: "Cronômetro";
             ativa: Escolha.tipo == Tipo.cronometro;
-            clicada => { Escolha.tipo = Tipo.cronometro; }
+            clicado => { Escolha.tipo = Tipo.cronometro; }
         }
     }
 }

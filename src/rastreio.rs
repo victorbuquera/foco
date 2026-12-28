@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 use crate::categorias::{Categoria, classificar, sem_sinais};
 use crate::comandos::{Erro, Foco};
+use crate::resumo::Data;
 use crate::sessoes::TipoSessao;
 
 /// Janela que ficou na frente. O título só existe neste computador.
@@ -39,6 +40,10 @@ pub struct Uso {
 pub struct Dia {
     /// Meia-noite local, em milissegundos desde a época Unix.
     pub inicio: i64,
+    /// Como em "2026-12-27".
+    pub data: String,
+    /// De 0, domingo, a 6, sábado.
+    pub dia_da_semana: u32,
     pub rastreando: bool,
     /// De 0 a 100: a parte de foco no tempo de foco e distração. Nula sem nada para medir.
     pub nota: Option<u32>,
@@ -159,10 +164,12 @@ impl Foco {
     }
 
     pub(crate) fn consultar_dia(&self) -> Result<Dia, Erro> {
-        let inicio = self.inicio_do_dia()?;
+        let Data { inicio, texto: data, dia_da_semana, .. } = self.ultimos_dias(1)?.remove(0);
         let Totais { foco_ms, distracao_ms, neutro_ms } = self.totais_de_hoje()?;
         Ok(Dia {
             inicio,
+            data,
+            dia_da_semana,
             rastreando: self.rastreando()?,
             nota: nota(foco_ms, distracao_ms),
             foco_ms,

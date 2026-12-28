@@ -46,7 +46,7 @@ impl Cena {
 }
 
 fn criar(foco: &Foco, titulo: &str) -> String {
-    match foco.executar(Comando::CriarTarefa { titulo: titulo.into() }) {
+    match foco.executar(Comando::CriarTarefa { titulo: titulo.into(), projeto_id: None }) {
         Ok(Resposta::TarefaCriada(tarefa)) => tarefa.id,
         outra => panic!("resposta inesperada: {outra:?}"),
     }

@@ -1,7 +1,6 @@
-import { ScrollView } from "std-widgets.slint";
 import { Tema, Icones } from "tema.slint";
-import { Ajustes, Registro } from "estado.slint";
-import { Clicavel, Icone, Interruptor } from "componentes.slint";
+import { Ajustes, Registro, Navegacao, Vista } from "estado.slint";
+import { Clicavel, Icone, Interruptor, Rolagem } from "componentes.slint";
 
 component Linha inherits Clicavel {
     in property <string> titulo;
@@ -39,6 +38,12 @@ component Linha inherits Clicavel {
     }
 }
 
+component Porta inherits Linha {
+    in property <Vista> vista;
+    clicado => { Navegacao.ir(root.vista); }
+    Icone { desenho: Icones.abrir; cor: Tema.texto-suave; transform-rotation: -90deg; }
+}
+
 component Preferencia inherits Linha {
     in property <bool> ligada;
     accessible-role: switch;
@@ -47,43 +52,37 @@ component Preferencia inherits Linha {
     Interruptor { ligado: root.ligada; }
 }
 
-export component VistaAjustes inherits ScrollView {
-    callback editar-categorias();
-    vertical-stretch: 1;
-    horizontal-scrollbar-policy: always-off;
-    content-width: self.visible-width;
+export component VistaAjustes inherits Rolagem {
+    acima: 2px;
+    entre: 8px;
     init => { Ajustes.abrir(); }
 
-    VerticalLayout {
-        width: root.visible-width;
-        alignment: start;
-        spacing: 8px;
-        padding-top: 2px;
-        padding-bottom: 16px;
-
-        Preferencia {
-            titulo: "Iniciar com o Windows";
-            explicacao: "O Foco abre sozinho na bandeja, sem mostrar a janela, quando você liga o computador.";
-            ligada: Ajustes.iniciar-com-windows;
-            clicado => { Ajustes.alternar-inicio(); }
-        }
-        Preferencia {
-            titulo: "Rastreio automático";
-            explicacao: "Registra o app ou site que está na frente. Quando o Foco abre de novo, continua como você deixou.";
-            ligada: Registro.rastreando;
-            clicado => { Registro.alternar-rastreio(); }
-        }
-        Preferencia {
-            titulo: "Resumo no Obsidian";
-            explicacao: "Quando o dia acaba, o Foco escreve um resumo no fim da nota do dia, na pasta Diário.";
-            ligada: Ajustes.resumo-no-obsidian;
-            clicado => { Ajustes.alternar-resumo(); }
-        }
-        Linha {
-            titulo: "Categorias";
-            explicacao: "O que conta como trabalho, o que é distração e o que o Foco nunca olha.";
-            clicado => { root.editar-categorias(); }
-            Icone { desenho: Icones.abrir; cor: Tema.texto-suave; transform-rotation: -90deg; }
-        }
+    Preferencia {
+        titulo: "Iniciar com o Windows";
+        explicacao: "O Foco abre sozinho na bandeja, sem mostrar a janela, quando você liga o computador.";
+        ligada: Ajustes.iniciar-com-windows;
+        clicado => { Ajustes.alternar-inicio(); }
+    }
+    Preferencia {
+        titulo: "Rastreio automático";
+        explicacao: "Registra o app ou site que está na frente. Quando o Foco abre de novo, continua como você deixou.";
+        ligada: Registro.rastreando;
+        clicado => { Registro.alternar-rastreio(); }
+    }
+    Preferencia {
+        titulo: "Resumo no Obsidian";
+        explicacao: "Quando o dia acaba, o Foco escreve um resumo no fim da nota do dia, na pasta Diário.";
+        ligada: Ajustes.resumo-no-obsidian;
+        clicado => { Ajustes.alternar-resumo(); }
+    }
+    Porta {
+        titulo: "Categorias";
+        explicacao: "O que conta como trabalho, o que é distração e o que o Foco nunca olha.";
+        vista: Vista.categorias;
+    }
+    Porta {
+        titulo: "Atalhos de teclado";
+        explicacao: "O que dá para fazer sem o mouse. F1 abre a lista de qualquer tela.";
+        vista: Vista.atalhos;
     }
 }

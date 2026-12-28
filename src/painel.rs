@@ -29,8 +29,8 @@ const USOS: usize = 6;
 const TAREFAS: usize = 5;
 const DIAS_PARA_O_MELHOR_HORARIO: usize = 3;
 
-const DIAS_DA_SEMANA: [&str; 7] = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
-const DIAS_CURTOS: [&str; 7] = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+pub(crate) const DIAS_DA_SEMANA: [&str; 7] = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
+pub(crate) const DIAS_CURTOS: [&str; 7] = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 const MESES: [&str; 12] = [
     "janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
     "novembro", "dezembro",
@@ -401,7 +401,7 @@ fn data_curta(data: &str, dia_da_semana: u32) -> String {
 }
 
 /// De uma data como "2026-12-27".
-fn mes_e_dia(data: &str) -> (usize, usize) {
+pub(crate) fn mes_e_dia(data: &str) -> (usize, usize) {
     let mut numeros = data.split('-').skip(1).map(|numero| numero.parse().expect("data do Foco é ISO"));
     let mut proximo = || numeros.next().expect("data do Foco tem mês e dia");
     (proximo(), proximo())

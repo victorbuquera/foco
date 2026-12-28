@@ -80,7 +80,7 @@ impl Cena {
     }
 
     fn tarefa(&self) -> String {
-        match self.executar(Comando::CriarTarefa { titulo: "Editar álbum".into() }) {
+        match self.executar(Comando::CriarTarefa { titulo: "Editar álbum".into(), projeto_id: None }) {
             Resposta::TarefaCriada(tarefa) => tarefa.id,
             outra => panic!("resposta inesperada: {outra:?}"),
         }
@@ -89,6 +89,12 @@ impl Cena {
 
 fn resumo(dia: &Dia) -> Vec<(&str, Categoria, i64)> {
     dia.trechos.iter().map(|t| (t.nome.as_str(), t.categoria, t.encerrado_em - t.iniciado_em)).collect()
+}
+
+#[test]
+fn o_dia_diz_a_data_e_o_dia_da_semana() {
+    let dia = Cena::desligada().dia();
+    assert_eq!((dia.data.as_str(), dia.dia_da_semana), ("2026-06-15", 1));
 }
 
 #[test]

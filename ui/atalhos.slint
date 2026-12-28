@@ -1,0 +1,100 @@
+import { Tema } from "tema.slint";
+import { Cabecalho, Rolagem, Titulo } from "componentes.slint";
+
+struct Atalho {
+    // Uma tecla por linha; "ou" separa as alternativas.
+    teclas: [string],
+    efeito: string,
+}
+
+component Tecla inherits Rectangle {
+    in property <string> texto;
+    width: root.texto == "ou" ? rotulo.preferred-width : Math.max(26px, rotulo.preferred-width + 14px);
+    height: 24px;
+    border-radius: 6px;
+    background: root.texto == "ou" ? transparent : Tema.borda;
+    Rectangle {
+        visible: root.texto != "ou";
+        y: 0px;
+        height: parent.height - 2px;
+        border-radius: 6px;
+        background: Tema.superficie-alta;
+    }
+    rotulo := Text {
+        y: 0px;
+        height: parent.height - 2px;
+        text: root.texto;
+        color: root.texto == "ou" ? Tema.texto-suave : Tema.texto;
+        font-size: 12px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+}
+
+component Grupo inherits VerticalLayout {
+    in property <string> nome;
+    in property <[Atalho]> atalhos;
+    spacing: 6px;
+    Titulo { text: root.nome; height: 26px; }
+    for atalho in root.atalhos: HorizontalLayout {
+        height: 28px;
+        spacing: 4px;
+        Text {
+            horizontal-stretch: 1;
+            min-width: 40px;
+            text: atalho.efeito;
+            color: Tema.texto-suave;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        for tecla in atalho.teclas: VerticalLayout {
+            alignment: center;
+            Tecla { texto: tecla; }
+        }
+    }
+}
+
+export component VistaAtalhos inherits VerticalLayout {
+    spacing: 12px;
+
+    Cabecalho { titulo: "Atalhos de teclado"; }
+
+    Rolagem {
+        entre: 18px;
+
+        Grupo {
+            nome: "Em qualquer tela";
+            atalhos: [
+                { teclas: ["Ctrl", "N"], efeito: "Nova tarefa" },
+                { teclas: ["Ctrl", "F"], efeito: "Buscar" },
+                { teclas: ["Ctrl", "1"], efeito: "Hoje" },
+                { teclas: ["Ctrl", "2"], efeito: "Registro" },
+                { teclas: ["Ctrl", "3"], efeito: "Abrir o painel" },
+                { teclas: ["F1"], efeito: "Esta lista" },
+                { teclas: ["Esc"], efeito: "Voltar um passo" },
+            ];
+        }
+        Grupo {
+            nome: "Na lista de tarefas";
+            atalhos: [
+                { teclas: ["↑", "↓"], efeito: "Escolher uma tarefa" },
+                { teclas: ["Espaço"], efeito: "Concluir ou reabrir" },
+                { teclas: ["Enter"], efeito: "Abrir ou fechar" },
+                { teclas: ["Ctrl", "Enter"], efeito: "Focar nela" },
+                { teclas: ["Ctrl", "Shift", "N"], efeito: "Nova subtarefa" },
+                { teclas: ["Alt", "↑", "ou", "Alt", "↓"], efeito: "Mudar de lugar" },
+                { teclas: ["Shift", "Delete"], efeito: "Excluir" },
+                { teclas: ["←", "→"], efeito: "Trocar de projeto" },
+            ];
+        }
+        Grupo {
+            nome: "Na sessão de foco";
+            atalhos: [
+                { teclas: ["Ctrl", "P"], efeito: "Pausar ou continuar" },
+                { teclas: ["Ctrl", "E"], efeito: "Encerrar" },
+                { teclas: ["Ctrl", "M"], efeito: "Entrar no modo foco ou sair" },
+            ];
+        }
+    }
+}

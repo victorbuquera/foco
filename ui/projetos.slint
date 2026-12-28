@@ -1,0 +1,100 @@
+import { Tema, Icones } from "tema.slint";
+import { Projetos, ItemProjeto, Destino } from "estado.slint";
+import { Adicionar, Bolinha, Cabecalho, Clicavel, Icone, Rolagem } from "componentes.slint";
+import { NomeEditavel, BotaoExcluir } from "edicao.slint";
+
+component CartaoProjeto inherits Rectangle {
+    in property <ItemProjeto> projeto;
+    property <bool> colorindo;
+    border-radius: 12px;
+    background: Tema.superficie;
+    height: coluna.preferred-height;
+
+    coluna := VerticalLayout {
+        padding: 6px;
+        HorizontalLayout {
+            height: 40px;
+            spacing: 4px;
+            VerticalLayout {
+                alignment: center;
+                Clicavel {
+                    width: 32px;
+                    height: 32px;
+                    descricao: "Mudar a cor de " + projeto.nome;
+                    background: self.sobre || root.colorindo ? Tema.superficie-alta : transparent;
+                    clicado => { root.colorindo = !root.colorindo; }
+                    Bolinha { cor: projeto.cor; tamanho: 14px; }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                NomeEditavel {
+                    id: projeto.id;
+                    nome: projeto.nome;
+                    descricao: "Nome do projeto";
+                }
+            }
+            Text {
+                text: projeto.pendentes == 1 ? "1 tarefa" : "\{projeto.pendentes} tarefas";
+                color: Tema.texto-suave;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                BotaoExcluir {
+                    nome: projeto.nome;
+                    excluido => { Projetos.excluir(projeto.id); }
+                }
+            }
+        }
+        if root.colorindo: HorizontalLayout {
+            padding-top: 4px;
+            padding-bottom: 6px;
+            alignment: start;
+            for indice in Projetos.cores.length: Clicavel {
+                width: 36px;
+                height: 32px;
+                descricao: "Cor \{indice + 1}";
+                accessible-checked: projeto.cor == indice;
+                background: self.sobre ? Tema.superficie-alta : transparent;
+                clicado => {
+                    Projetos.mudar-cor(projeto.id, indice);
+                    root.colorindo = false;
+                }
+                Bolinha { cor: indice; tamanho: 18px; }
+                if projeto.cor == indice: Icone {
+                    desenho: Icones.certo;
+                    cor: Tema.fundo;
+                    tamanho: 12px;
+                    traco: 3.2px;
+                }
+            }
+        }
+    }
+}
+
+export component VistaProjetos inherits VerticalLayout {
+    spacing: 12px;
+
+    Cabecalho { titulo: "Projetos"; }
+
+    Adicionar {
+        dica: "Nome do projeto";
+        destino: Destino.novo-projeto;
+        enviado(nome) => { Projetos.criar(nome) }
+    }
+
+    Text {
+        text: Projetos.lista.length == 0 ? "Agrupe as tarefas por cliente, trabalho ou assunto e veja só as de um projeto por vez."
+            : "Excluir um projeto não apaga as tarefas: elas só ficam sem projeto.";
+        color: Tema.texto-suave;
+        font-size: 13px;
+        wrap: word-wrap;
+    }
+
+    Rolagem {
+        entre: 8px;
+        for projeto in Projetos.lista: CartaoProjeto { projeto: projeto; }
+    }
+}

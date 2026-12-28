@@ -64,7 +64,7 @@ impl Cena {
     }
 
     fn tarefa(&self, titulo: &str) -> String {
-        self.criada(Comando::CriarTarefa { titulo: titulo.into() })
+        self.criada(Comando::CriarTarefa { titulo: titulo.into(), projeto_id: None })
     }
 
     fn subtarefa(&self, tarefa_id: &str, titulo: &str) -> String {

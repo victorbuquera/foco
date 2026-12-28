@@ -1,26 +1,30 @@
 import { Palette } from "std-widgets.slint";
 import { Tema, Icones } from "tema.slint";
-import { Registro, Vista } from "estado.slint";
-import { BotaoIcone, Clicavel, Icone } from "componentes.slint";
+import {
+    Registro, Vista, Navegacao, Teclado, Tecla, Destino, Timer, Fase
+} from "estado.slint";
+import { BotaoIcone, Clicavel, Escopo, Icone } from "componentes.slint";
+import { Tarefas } from "tarefas.slint";
 import { VistaHoje } from "hoje.slint";
 import { VistaRegistro, VistaCategorias } from "registro.slint";
 import { VistaAjustes } from "ajustes.slint";
+import { VistaProjetos } from "projetos.slint";
+import { VistaHabitos } from "habitos.slint";
+import { VistaAtalhos } from "atalhos.slint";
 
-component Aba inherits Rectangle {
+component Aba inherits Clicavel {
     in property <string> texto;
     in property <bool> ativa;
     in property <bool> sinal;
-    callback clicada();
+    descricao: root.texto;
     width: rotulo.preferred-width + (root.sinal ? 12px : 0px);
     height: rotulo.preferred-height;
     accessible-role: tab;
-    accessible-label: root.texto;
     accessible-item-selected: root.ativa;
-    accessible-action-default => { root.clicada(); }
     rotulo := Text {
         x: 0px;
         text: root.texto;
-        color: root.ativa || toque.has-hover ? Tema.texto : Tema.neutro;
+        color: root.ativa || root.sobre ? Tema.texto : Tema.neutro;
         font-family: Tema.fonte-titulo;
         font-size: 24px;
         font-weight: 700;
@@ -34,10 +38,6 @@ component Aba inherits Rectangle {
         height: 7px;
         border-radius: 3.5px;
         background: Tema.foco;
-    }
-    toque := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicada(); }
     }
 }
 
@@ -71,14 +71,30 @@ export component JanelaPrincipal inherits Window {
     in property <int> pomodoros-hoje;
     in property <string> foco-hoje;
     in property <int> concluidas-hoje;
-    in-out property <Vista> vista;
     in property <image> icone;
     callback abrir-painel();
 
-    property <Vista> antes-das-categorias: Vista.registro;
-    function editar-categorias() {
-        root.antes-das-categorias = root.vista;
-        root.vista = Vista.categorias;
+    property <Vista> vista: Navegacao.vista;
+    property <bool> lista-ativa: raiz.has-focus && Teclado.em-uso && root.vista == Vista.hoje;
+
+    public function recolher-foco() {
+        Teclado.destino = Destino.nenhum;
+        raiz.focus();
+    }
+    function voltar-um-passo() {
+        if (root.vista == Vista.hoje && Tarefas.buscando) {
+            Tarefas.fechar-busca();
+        } else if (!raiz.has-focus) {
+            Teclado.recolher();
+        } else if (root.vista != Vista.hoje) {
+            Navegacao.voltar();
+        } else if (Tarefas.aberta != "") {
+            Tarefas.escolhida = Tarefas.aberta;
+            Tarefas.aberta = "";
+        } else {
+            Tarefas.escolhida = "";
+            Teclado.em-uso = false;
+        }
     }
 
     title: "Foco";
@@ -91,65 +107,177 @@ export component JanelaPrincipal inherits Window {
     min-width: 400px;
     min-height: 480px;
     init => { Palette.color-scheme = ColorScheme.dark; }
+    forward-focus: raiz;
 
-    VerticalLayout {
-        padding: 16px;
-        padding-bottom: 0px;
-        spacing: 12px;
+    raiz := Escopo {
+        KeyBinding {
+            keys: @keys(Control + N);
+            enabled: !raiz.repetindo;
+            activated => {
+                Navegacao.ir(Vista.hoje);
+                Teclado.destino = Destino.nova-tarefa;
+            }
+        }
+        KeyBinding {
+            keys: @keys(Control + F);
+            enabled: !raiz.repetindo;
+            activated => { Tarefas.abrir-busca(); }
+        }
+        KeyBinding {
+            keys: @keys(Control + "1");
+            enabled: !raiz.repetindo;
+            activated => { Navegacao.ir(Vista.hoje); }
+        }
+        KeyBinding {
+            keys: @keys(Control + "2");
+            enabled: !raiz.repetindo;
+            activated => { Navegacao.ir(Vista.registro); }
+        }
+        KeyBinding {
+            keys: @keys(Control + "3");
+            enabled: !raiz.repetindo;
+            activated => { root.abrir-painel(); }
+        }
+        KeyBinding {
+            keys: @keys(F1);
+            enabled: !raiz.repetindo;
+            activated => {
+                if (root.vista == Vista.atalhos) {
+                    Navegacao.voltar();
+                } else {
+                    Navegacao.ir(Vista.atalhos);
+                }
+            }
+        }
+        KeyBinding {
+            keys: @keys(Control + P);
+            enabled: !raiz.repetindo;
+            activated => { Timer.alternar-pausa(); }
+        }
+        KeyBinding {
+            keys: @keys(Control + E);
+            enabled: !raiz.repetindo;
+            activated => { Timer.terminar(); }
+        }
+        KeyBinding {
+            keys: @keys(Control + M);
+            enabled: !raiz.repetindo && (Timer.estado.fase == Fase.rodando || Timer.estado.fase == Fase.pausada);
+            activated => { Timer.entrar-no-modo-foco(); }
+        }
+        KeyBinding {
+            keys: @keys(Control + Shift + N);
+            enabled: !raiz.repetindo && root.vista == Vista.hoje;
+            activated => { Tarefas.teclar(Tecla.nova-subtarefa); }
+        }
+        KeyBinding {
+            keys: @keys(Space);
+            enabled: !raiz.repetindo && root.lista-ativa;
+            activated => { Tarefas.teclar(Tecla.concluir); }
+        }
+        KeyBinding {
+            keys: @keys(Return);
+            enabled: !raiz.repetindo && root.lista-ativa;
+            activated => { Tarefas.teclar(Tecla.abrir); }
+        }
+        KeyBinding {
+            keys: @keys(Control + Return);
+            enabled: !raiz.repetindo && root.lista-ativa;
+            activated => { Tarefas.teclar(Tecla.focar); }
+        }
+        KeyBinding {
+            keys: @keys(Shift + Delete);
+            enabled: !raiz.repetindo && root.lista-ativa;
+            activated => { Tarefas.teclar(Tecla.excluir); }
+        }
+        KeyBinding {
+            keys: @keys(Alt + UpArrow);
+            enabled: root.lista-ativa;
+            activated => { Tarefas.teclar(Tecla.subir); }
+        }
+        KeyBinding {
+            keys: @keys(Alt + DownArrow);
+            enabled: root.lista-ativa;
+            activated => { Tarefas.teclar(Tecla.descer); }
+        }
+        KeyBinding {
+            keys: @keys(UpArrow);
+            enabled: root.vista == Vista.hoje;
+            activated => { Tarefas.andar(Tecla.cima); }
+        }
+        KeyBinding {
+            keys: @keys(DownArrow);
+            enabled: root.vista == Vista.hoje;
+            activated => { Tarefas.andar(Tecla.baixo); }
+        }
+        KeyBinding {
+            keys: @keys(LeftArrow);
+            enabled: raiz.has-focus && root.vista == Vista.hoje;
+            activated => { Tarefas.teclar(Tecla.esquerda); }
+        }
+        KeyBinding {
+            keys: @keys(RightArrow);
+            enabled: raiz.has-focus && root.vista == Vista.hoje;
+            activated => { Tarefas.teclar(Tecla.direita); }
+        }
+        KeyBinding {
+            keys: @keys(Escape);
+            enabled: !raiz.repetindo;
+            activated => { root.voltar-um-passo(); }
+        }
 
-        HorizontalLayout {
+        VerticalLayout {
+            padding: 16px;
+            padding-bottom: 0px;
             spacing: 12px;
-            Aba {
-                texto: "Hoje";
-                ativa: root.vista == Vista.hoje;
-                clicada => { root.vista = Vista.hoje; }
-            }
-            Aba {
-                texto: "Registro";
-                ativa: root.vista == Vista.registro || root.vista == Vista.categorias;
-                sinal: Registro.rastreando;
-                clicada => {
-                    root.vista = Vista.registro;
-                    Registro.abrir();
+
+            HorizontalLayout {
+                spacing: 12px;
+                Aba {
+                    texto: "Hoje";
+                    ativa: root.vista == Vista.hoje;
+                    clicado => { Navegacao.ir(Vista.hoje); }
+                }
+                Aba {
+                    texto: "Registro";
+                    ativa: root.vista == Vista.registro || root.vista == Vista.categorias;
+                    sinal: Registro.rastreando;
+                    clicado => { Navegacao.ir(Vista.registro); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    BotaoPainel { clicado => { root.abrir-painel(); } }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    BotaoIcone {
+                        descricao: "Ajustes";
+                        desenho: Icones.ajustes;
+                        icone: 18px;
+                        cor: root.vista == Vista.ajustes ? Tema.texto : Tema.texto-suave;
+                        clicado => { Navegacao.ir(Vista.ajustes); }
+                    }
                 }
             }
-            Rectangle { horizontal-stretch: 1; }
-            VerticalLayout {
-                alignment: center;
-                BotaoPainel { clicado => { root.abrir-painel(); } }
-            }
-            VerticalLayout {
-                alignment: center;
-                BotaoIcone {
-                    descricao: "Ajustes";
-                    desenho: Icones.ajustes;
-                    icone: 18px;
-                    cor: root.vista == Vista.ajustes ? Tema.texto : Tema.texto-suave;
-                    clicado => { root.vista = Vista.ajustes; }
-                }
-            }
-        }
 
-        if root.erro != "": Text {
-            text: root.erro;
-            color: Tema.perigo;
-            font-size: 13px;
-            wrap: word-wrap;
-        }
+            if root.erro != "": Text {
+                text: root.erro;
+                color: Tema.perigo;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
 
-        if root.vista == Vista.hoje: VistaHoje {
-            foco-hoje: root.foco-hoje;
-            pomodoros-hoje: root.pomodoros-hoje;
-            concluidas-hoje: root.concluidas-hoje;
-        }
-        if root.vista == Vista.registro: VistaRegistro {
-            editar-categorias => { root.editar-categorias(); }
-        }
-        if root.vista == Vista.categorias: VistaCategorias {
-            voltar => { root.vista = root.antes-das-categorias; }
-        }
-        if root.vista == Vista.ajustes: VistaAjustes {
-            editar-categorias => { root.editar-categorias(); }
+            if root.vista == Vista.hoje: VistaHoje {
+                foco-hoje: root.foco-hoje;
+                pomodoros-hoje: root.pomodoros-hoje;
+                concluidas-hoje: root.concluidas-hoje;
+            }
+            if root.vista == Vista.registro: VistaRegistro { }
+            if root.vista == Vista.categorias: VistaCategorias { }
+            if root.vista == Vista.ajustes: VistaAjustes { }
+            if root.vista == Vista.projetos: VistaProjetos { }
+            if root.vista == Vista.habitos: VistaHabitos { }
+            if root.vista == Vista.atalhos: VistaAtalhos { }
         }
     }
 }

@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use foco::comandos::{Comando, Dia, Erro, Foco, Resposta};
+use foco::comandos::{Comando, Dia, Erro, Foco, Repeticao, Resposta};
 use serde_json::json;
 
 const MINUTO: i64 = 60_000;
@@ -96,7 +96,7 @@ impl Cena {
     }
 
     fn tarefa(&self, titulo: &str) -> String {
-        match self.executar(Comando::CriarTarefa { titulo: titulo.into() }) {
+        match self.executar(Comando::CriarTarefa { titulo: titulo.into(), projeto_id: None }) {
             Resposta::TarefaCriada(tarefa) => tarefa.id,
             outra => panic!("resposta inesperada: {outra:?}"),
         }
@@ -106,6 +106,14 @@ impl Cena {
         self.executar(Comando::IniciarCronometro { tarefa_id: tarefa_id.into() });
         self.passar(duracao);
         self.executar(Comando::EncerrarSessao);
+    }
+
+    /// Um hábito já feito hoje.
+    fn habito_feito(&self, nome: &str) {
+        let Resposta::Habito(habito) = self.executar(Comando::CriarHabito { nome: nome.into() }) else {
+            unreachable!()
+        };
+        self.executar(Comando::MarcarHabito { id: habito.id, feito: true, data: None });
     }
 
     fn concluir(&self, id: &str) {
@@ -246,6 +254,48 @@ fn tarefa_concluida_depois_aparece_em_andamento_no_dia_em_que_ainda_nao_estava()
 
     assert!(cofre.ler("2026-06-15").contains("### Em andamento\n\n- Tratar fotos (1h de foco)\n"));
     assert!(cofre.ler("2026-06-16").contains("### Tarefas concluídas\n\n- Tratar fotos\n"));
+}
+
+#[test]
+fn tarefa_que_se_repete_aparece_em_cada_dia_em_que_foi_concluida() {
+    let cofre = Cofre::novo();
+    let cena = Cena::com(&cofre);
+    let backup = cena.tarefa("Backup dos cartões");
+    let repeticao = Some(Repeticao::DiasDaSemana(vec![0, 1, 2, 3, 4, 5, 6]));
+    cena.executar(Comando::DefinirRepeticao { tarefa_id: backup.clone(), repeticao });
+    for _ in 0..2 {
+        cena.concluir(&backup);
+        cena.passar(DIA);
+    }
+    assert_eq!(cena.gravar(), ["2026-06-15", "2026-06-16"]);
+    for data in ["2026-06-15", "2026-06-16"] {
+        assert!(cofre.ler(data).contains("### Tarefas concluídas\n\n- Backup dos cartões\n"));
+    }
+}
+
+#[test]
+fn conclusao_antiga_de_tarefa_que_ja_voltou_nao_se_perde() {
+    let cofre = Cofre::novo();
+    let cena = Cena::com(&cofre);
+    let backup = cena.tarefa("Backup dos cartões");
+    let repeticao = Some(Repeticao::DiaDoMes(1));
+    cena.executar(Comando::DefinirRepeticao { tarefa_id: backup.clone(), repeticao });
+    cena.concluir(&backup);
+    cena.passar(200 * DIA);
+    assert_eq!(cena.gravar(), ["2026-06-15"]);
+}
+
+#[test]
+fn habitos_feitos_entram_no_resumo() {
+    let cofre = Cofre::novo();
+    let cena = Cena::com(&cofre);
+    for nome in ["Treinar", "Ler #20", "Meditar"] {
+        cena.habito_feito(nome);
+    }
+    cena.executar(Comando::CriarHabito { nome: "Dormir cedo".into() });
+    cena.passar(DIA);
+    assert_eq!(cena.gravar(), ["2026-06-15"]);
+    assert!(cofre.ler("2026-06-15").contains("\n- **Hábitos:** Treinar, Ler \\#20 e Meditar\n"));
 }
 
 #[test]

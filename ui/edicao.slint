@@ -1,0 +1,100 @@
+import { Tema } from "tema.slint";
+import { Edicao, Teclado } from "estado.slint";
+import { BotaoTexto } from "componentes.slint";
+
+// Um nome que se muda no lugar. Sair do campo ou Enter grava; Esc desfaz.
+export component NomeEditavel inherits Rectangle {
+    in property <string> id;
+    in property <string> nome;
+    in property <string> descricao;
+    height: 32px;
+    min-width: 60px;
+    horizontal-stretch: 1;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: entrada.has-focus ? Tema.foco : toque.has-hover ? Tema.borda : transparent;
+    background: entrada.has-focus ? Tema.fundo : transparent;
+    clip: true;
+    animate border-color { duration: 120ms; }
+
+    // O campo solta o nome da lista assim que alguém escreve nele.
+    changed nome => { entrada.text = root.nome; }
+
+    // O campo corta um nome comprido sem avisar, então só aparece enquanto se escreve nele.
+    Text {
+        x: 8px;
+        width: parent.width - 16px;
+        height: 100%;
+        visible: !entrada.has-focus;
+        text: root.nome;
+        color: Tema.texto;
+        font-size: 15px;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    entrada := TextInput {
+        x: 8px;
+        width: parent.width - 16px;
+        height: 100%;
+        text: root.nome;
+        single-line: true;
+        vertical-alignment: center;
+        color: self.has-focus ? Tema.texto : transparent;
+        font-size: 15px;
+        font-weight: 600;
+        selection-background-color: Tema.foco;
+        selection-foreground-color: Tema.fundo;
+        accessible-label: root.descricao;
+        edited => {
+            Edicao.id = root.id;
+            Edicao.nome = self.text;
+        }
+        accepted => { Teclado.recolher(); }
+        key-pressed(evento) => {
+            if (evento.text == Key.Escape) {
+                Edicao.id = "";
+                Teclado.recolher();
+                return accept;
+            }
+            reject
+        }
+        changed has-focus => {
+            if (!self.has-focus) {
+                Edicao.terminar();
+                // Se o nome não foi aceito, volta o de antes.
+                self.text = root.nome;
+            }
+        }
+    }
+    toque := TouchArea {
+        mouse-cursor: text;
+        enabled: !entrada.has-focus;
+        clicked => { entrada.focus(); }
+    }
+}
+
+// O primeiro clique pergunta; só o segundo exclui.
+export component BotaoExcluir inherits BotaoTexto {
+    in property <string> nome;
+    property <bool> perguntando;
+    callback excluido();
+    descricao: (root.perguntando ? "Confirmar: excluir " : "Excluir ") + root.nome;
+    texto: root.perguntando ? "Excluir mesmo?" : "Excluir";
+    cor: root.perguntando ? Tema.perigo : Tema.texto-suave;
+    cor-sobre: Tema.perigo;
+    clicado => {
+        if (root.perguntando) {
+            root.perguntando = false;
+            root.excluido();
+        } else {
+            Teclado.recolher();
+            root.perguntando = true;
+        }
+    }
+    Timer {
+        interval: 4s;
+        running: root.perguntando;
+        triggered => { root.perguntando = false; }
+    }
+}

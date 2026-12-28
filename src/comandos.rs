@@ -12,27 +12,61 @@ use crate::db;
 use crate::inicializacao::Inicializacao;
 pub use crate::ajustes::Ajustes;
 pub use crate::categorias::{Categoria, Regra};
+pub use crate::habitos::{DiaDoHabito, Habito};
+pub use crate::projetos::Projeto;
 pub use crate::rastreio::{Atividade, Dia, Trecho, Uso};
+pub use crate::repeticao::Repeticao;
 pub use crate::resumo::{
     Balanco, DiaDoResumo, Faixa, FocoDoDia, Resumo, Sequencia, TempoDaTarefa, horario_da_faixa,
 };
 pub use crate::sessoes::{Painel, Sessao, TipoSessao};
-pub use crate::tarefas::Tarefa;
+pub use crate::tarefas::{Filtro, Tarefa};
 
 /// Os comandos que recebem o id de uma tarefa também aceitam o de uma subtarefa.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "comando", rename_all = "snake_case")]
 pub enum Comando {
-    CriarTarefa { titulo: String },
+    CriarTarefa {
+        titulo: String,
+        #[serde(default)]
+        projeto_id: Option<String>,
+    },
     CriarSubtarefa { tarefa_id: String, titulo: String },
     /// Pendentes primeiro, na ordem escolhida; concluídas no fim.
-    ListarTarefas,
+    ListarTarefas(Filtro),
     /// Conclui também as subtarefas e encerra a sessão ligada a elas.
     ConcluirTarefa { id: String },
     ReabrirTarefa { id: String },
     /// `posicao` começa em 0 e segue a ordem de `ListarTarefas`, entre tarefas do mesmo nível.
     MoverTarefa { id: String, posicao: usize },
     ExcluirTarefa { id: String },
+    /// Sem projeto quando `projeto_id` é nulo. As subtarefas acompanham.
+    DefinirProjeto { tarefa_id: String, projeto_id: Option<String> },
+    /// Depois de concluída, a tarefa volta para a lista, com as subtarefas, na virada para o próximo dia
+    /// escolhido. Nula, deixa de se repetir.
+    DefinirRepeticao { tarefa_id: String, repeticao: Option<Repeticao> },
+
+    /// Nasce com uma cor que nenhum outro usa, enquanto houver.
+    CriarProjeto { nome: String },
+    /// Em ordem alfabética.
+    ListarProjetos,
+    RenomearProjeto { id: String, nome: String },
+    /// `cor` é a posição na paleta, de 0 a 7.
+    MudarCorDoProjeto { id: String, cor: u32 },
+    /// As tarefas ficam, sem projeto.
+    ExcluirProjeto { id: String },
+
+    CriarHabito { nome: String },
+    ListarHabitos,
+    /// Sem `data`, vale para hoje. Com uma data passada, como em "2026-12-27", corrige o dia esquecido.
+    MarcarHabito {
+        id: String,
+        feito: bool,
+        #[serde(default)]
+        data: Option<String>,
+    },
+    RenomearHabito { id: String, nome: String },
+    ExcluirHabito { id: String },
 
     IniciarPomodoro { tarefa_id: String },
     IniciarBloco { tarefa_id: String, minutos: u32 },
@@ -80,6 +114,12 @@ pub enum Resposta {
     TarefaAtualizada(Tarefa),
     TarefaExcluida { id: String },
     Tarefas(Vec<Tarefa>),
+    Projeto(Projeto),
+    ProjetoExcluido { id: String },
+    Projetos(Vec<Projeto>),
+    Habito(Habito),
+    HabitoExcluido { id: String },
+    Habitos(Vec<Habito>),
     Sessao(Sessao),
     Painel(Painel),
     Rastreio { ativo: bool },
@@ -100,10 +140,17 @@ pub enum Erro {
     TarefaNaoEncontrada,
     TarefaConcluida,
     SubtarefaAninhada,
+    SubtarefaAcompanha,
+    RepeticaoInvalida,
+    ProjetoNaoEncontrado,
+    CorInvalida,
+    HabitoNaoEncontrado,
+    DataInvalida,
     SessaoEmAndamento,
     SemSessao,
     DuracaoInvalida,
     NomeVazio,
+    NomeRepetido,
     CategoriaNaoEncontrada,
     PeriodoInvalido,
     Inicializacao(windows::core::Error),
@@ -119,10 +166,19 @@ impl fmt::Display for Erro {
             Erro::TarefaNaoEncontrada => write!(f, "Essa tarefa não existe mais."),
             Erro::TarefaConcluida => write!(f, "Essa tarefa já foi concluída. Reabra para focar nela."),
             Erro::SubtarefaAninhada => write!(f, "Uma subtarefa não pode ter subtarefas."),
+            Erro::SubtarefaAcompanha => write!(f, "A subtarefa acompanha a tarefa principal. Mude nela."),
+            Erro::RepeticaoInvalida => {
+                write!(f, "Escolha pelo menos um dia da semana ou um dia do mês, de 1 a 31.")
+            }
+            Erro::ProjetoNaoEncontrado => write!(f, "Esse projeto não existe mais."),
+            Erro::CorInvalida => write!(f, "A cor do projeto vai de 0 a 7."),
+            Erro::HabitoNaoEncontrado => write!(f, "Esse hábito não existe mais."),
+            Erro::DataInvalida => write!(f, "Escolha um dia até hoje, como em 2026-12-27."),
             Erro::SessaoEmAndamento => write!(f, "Já existe uma sessão em andamento. Encerre antes de começar outra."),
             Erro::SemSessao => write!(f, "Nenhuma sessão em andamento."),
             Erro::DuracaoInvalida => write!(f, "O bloco de foco deve ter entre 1 e 480 minutos."),
-            Erro::NomeVazio => write!(f, "Escreva o nome do app ou site."),
+            Erro::NomeVazio => write!(f, "O nome não pode ficar vazio."),
+            Erro::NomeRepetido => write!(f, "Esse nome já existe na lista."),
             Erro::CategoriaNaoEncontrada => write!(f, "Esse app ou site não está na lista."),
             Erro::PeriodoInvalido => write!(f, "O período deve ter entre 1 e 366 dias."),
             Erro::Inicializacao(erro) => {
@@ -193,12 +249,15 @@ impl Foco {
     pub fn executar(&self, comando: Comando) -> Result<Resposta, Erro> {
         let transacao = self.conn.unchecked_transaction()?;
         self.encerrar_sessao_vencida()?;
+        self.trazer_tarefas_de_volta()?;
         let resposta = match comando {
-            Comando::CriarTarefa { titulo } => Resposta::TarefaCriada(self.criar_tarefa(None, &titulo)?),
-            Comando::CriarSubtarefa { tarefa_id, titulo } => {
-                Resposta::TarefaCriada(self.criar_tarefa(Some(&tarefa_id), &titulo)?)
+            Comando::CriarTarefa { titulo, projeto_id } => {
+                Resposta::TarefaCriada(self.criar_tarefa(&titulo, projeto_id.as_deref())?)
             }
-            Comando::ListarTarefas => Resposta::Tarefas(self.listar_tarefas()?),
+            Comando::CriarSubtarefa { tarefa_id, titulo } => {
+                Resposta::TarefaCriada(self.criar_subtarefa(&tarefa_id, &titulo)?)
+            }
+            Comando::ListarTarefas(filtro) => Resposta::Tarefas(self.listar_tarefas(&filtro)?),
             Comando::ConcluirTarefa { id } => Resposta::TarefaAtualizada(self.concluir_tarefa(&id)?),
             Comando::ReabrirTarefa { id } => Resposta::TarefaAtualizada(self.reabrir_tarefa(&id)?),
             Comando::MoverTarefa { id, posicao } => {
@@ -207,6 +266,30 @@ impl Foco {
             Comando::ExcluirTarefa { id } => {
                 self.excluir_tarefa(&id)?;
                 Resposta::TarefaExcluida { id }
+            }
+            Comando::DefinirProjeto { tarefa_id, projeto_id } => {
+                Resposta::TarefaAtualizada(self.definir_projeto(&tarefa_id, projeto_id.as_deref())?)
+            }
+            Comando::DefinirRepeticao { tarefa_id, repeticao } => {
+                Resposta::TarefaAtualizada(self.definir_repeticao(&tarefa_id, repeticao.as_ref())?)
+            }
+            Comando::CriarProjeto { nome } => Resposta::Projeto(self.criar_projeto(&nome)?),
+            Comando::ListarProjetos => Resposta::Projetos(self.listar_projetos()?),
+            Comando::RenomearProjeto { id, nome } => Resposta::Projeto(self.renomear_projeto(&id, &nome)?),
+            Comando::MudarCorDoProjeto { id, cor } => Resposta::Projeto(self.mudar_cor_do_projeto(&id, cor)?),
+            Comando::ExcluirProjeto { id } => {
+                self.excluir_projeto(&id)?;
+                Resposta::ProjetoExcluido { id }
+            }
+            Comando::CriarHabito { nome } => Resposta::Habito(self.criar_habito(&nome)?),
+            Comando::ListarHabitos => Resposta::Habitos(self.listar_habitos()?),
+            Comando::MarcarHabito { id, feito, data } => {
+                Resposta::Habito(self.marcar_habito(&id, feito, data.as_deref())?)
+            }
+            Comando::RenomearHabito { id, nome } => Resposta::Habito(self.renomear_habito(&id, &nome)?),
+            Comando::ExcluirHabito { id } => {
+                self.excluir_habito(&id)?;
+                Resposta::HabitoExcluido { id }
             }
             Comando::IniciarPomodoro { tarefa_id } => Resposta::Sessao(self.iniciar_pomodoro(&tarefa_id)?),
             Comando::IniciarBloco { tarefa_id, minutos } => {

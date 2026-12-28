@@ -2,6 +2,7 @@
 
 mod instancia;
 mod interface;
+mod lista;
 mod lugar;
 mod painel;
 

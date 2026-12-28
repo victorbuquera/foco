@@ -1,0 +1,123 @@
+import { Tema, Icones } from "tema.slint";
+import { Habitos, ItemHabito, Destino, Bits } from "estado.slint";
+import { Adicionar, Cabecalho, Clicavel, Icone, Rolagem } from "componentes.slint";
+import { NomeEditavel, BotaoExcluir } from "edicao.slint";
+
+component CartaoHabito inherits Rectangle {
+    in property <ItemHabito> habito;
+    property <color> cor-da-chama: habito.feito-hoje ? Tema.recompensa
+        : habito.sequencia > 0 ? Tema.texto-suave : Tema.neutro;
+    border-radius: 12px;
+    background: Tema.superficie;
+    height: coluna.preferred-height;
+
+    coluna := VerticalLayout {
+        padding: 6px;
+        padding-bottom: 12px;
+        spacing: 6px;
+        HorizontalLayout {
+            height: 40px;
+            spacing: 4px;
+            VerticalLayout {
+                alignment: center;
+                NomeEditavel {
+                    id: habito.id;
+                    nome: habito.nome;
+                    descricao: "Nome do hábito";
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                BotaoExcluir {
+                    nome: habito.nome;
+                    excluido => { Habitos.excluir(habito.id); }
+                }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 6px;
+            for dia in 7: marcador := Clicavel {
+                property <bool> feito: Bits.ligado(habito.feitos, dia);
+                horizontal-stretch: 1;
+                height: 48px;
+                descricao: habito.nome + (dia == 6 ? ", hoje" : dia == 5 ? ", ontem" : ", há \{6 - dia} dias");
+                accessible-role: checkbox;
+                accessible-checkable: true;
+                accessible-checked: self.feito;
+                clicado => { Habitos.marcar-dia(habito.id, dia, !self.feito); }
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: Habitos.letras[dia];
+                        color: dia == 6 ? Tema.texto : Tema.texto-suave;
+                        font-size: 12px;
+                        font-weight: dia == 6 ? 700 : 400;
+                        horizontal-alignment: center;
+                    }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        border-radius: 8px;
+                        border-width: marcador.feito ? 0px : 1.5px;
+                        border-color: marcador.sobre ? Tema.recompensa : dia == 6 ? #5a5a5a : Tema.borda;
+                        background: marcador.feito ? Tema.recompensa : transparent;
+                        animate background, border-color { duration: 120ms; }
+                        if marcador.feito: Icone {
+                            desenho: Icones.certo;
+                            cor: Tema.fundo;
+                            tamanho: 14px;
+                            traco: 3px;
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                Icone { desenho: Icones.chama; cheio: true; cor: root.cor-da-chama; tamanho: 14px; traco: 1px; }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: habito.sequencia == 0 ? "Comece uma sequência hoje"
+                    : habito.sequencia == 1 ? "1 dia" : "\{habito.sequencia} dias seguidos";
+                color: habito.sequencia == 0 ? Tema.texto-suave : Tema.texto;
+                font-size: 13px;
+            }
+            if habito.recorde > habito.sequencia: Text {
+                text: "Recorde: \{habito.recorde}";
+                color: Tema.texto-suave;
+                font-size: 13px;
+            }
+        }
+    }
+}
+
+export component VistaHabitos inherits VerticalLayout {
+    spacing: 12px;
+
+    Cabecalho { titulo: "Hábitos"; }
+
+    Adicionar {
+        dica: "Nome do hábito";
+        destino: Destino.novo-habito;
+        enviado(nome) => { Habitos.criar(nome) }
+    }
+
+    Text {
+        text: Habitos.lista.length == 0 ? "Algo para fazer todo dia. Cada dia feito aumenta a sequência."
+            : "Esqueceu de marcar? Clique no dia que faltou.";
+        color: Tema.texto-suave;
+        font-size: 13px;
+        wrap: word-wrap;
+    }
+
+    Rolagem {
+        entre: 8px;
+        for habito in Habitos.lista: CartaoHabito { habito: habito; }
+    }
+}

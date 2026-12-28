@@ -1,8 +1,8 @@
-use foco::comandos::{Comando, Erro, Foco, Resposta, Tarefa};
+use foco::comandos::{Comando, Erro, Filtro, Foco, Resposta, Tarefa};
 use serde_json::json;
 
 fn criar(foco: &Foco, titulo: &str) -> Tarefa {
-    match foco.executar(Comando::CriarTarefa { titulo: titulo.into() }) {
+    match foco.executar(Comando::CriarTarefa { titulo: titulo.into(), projeto_id: None }) {
         Ok(Resposta::TarefaCriada(tarefa)) => tarefa,
         outra => panic!("resposta inesperada: {outra:?}"),
     }
@@ -17,7 +17,7 @@ fn criar_sub(foco: &Foco, pai: &Tarefa, titulo: &str) -> Tarefa {
 }
 
 fn listar(foco: &Foco) -> Vec<Tarefa> {
-    match foco.executar(Comando::ListarTarefas) {
+    match foco.executar(Comando::ListarTarefas(Filtro::default())) {
         Ok(Resposta::Tarefas(tarefas)) => tarefas,
         outra => panic!("resposta inesperada: {outra:?}"),
     }

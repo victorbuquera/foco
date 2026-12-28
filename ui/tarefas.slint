@@ -1,19 +1,61 @@
 import { Tema, Icones } from "tema.slint";
-import { ItemTarefa, ItemSubtarefa } from "estado.slint";
-import { Icone, BotaoIcone, Caixa, CampoTexto } from "componentes.slint";
+import {
+    ItemTarefa, ItemSubtarefa, Projetos, Teclado, Tecla, Destino, Navegacao, Vista, Bits
+} from "estado.slint";
+import {
+    Icone, Clicavel, BotaoIcone, BotaoTexto, BotaoMenu, Bolinha, Caixa, CampoTexto, Contorno
+} from "componentes.slint";
 
 export global Tarefas {
     in property <[ItemTarefa]> pendentes;
     in property <[ItemTarefa]> concluidas;
     in property <string> em-foco;
     in-out property <string> aberta;
+    // A que recebe as teclas da lista. Pode ser uma subtarefa.
+    in-out property <string> escolhida;
+    in-out property <bool> mostrar-concluidas;
+    in-out property <bool> buscando;
+    in property <string> busca;
+    // O que o menu de repetição oferece.
+    in property <[string]> repeticoes;
 
+    callback buscar(string);
+    callback teclar(Tecla);
     callback criar(string) -> bool;
     callback criar-subtarefa(string, string) -> bool;
     callback alternar(string, bool);
     callback mover(string, int);
     callback excluir(string);
     callback focar(string);
+    // Sem projeto quando o segundo é vazio.
+    callback definir-projeto(string, string);
+    callback escolher-repeticao(string, int);
+    // A tarefa, os dias que ela já tem e o que muda.
+    callback alternar-dia(string, int, int);
+    callback mudar-dia-do-mes(string, int);
+
+    // O mouse escolhe sem mostrar o contorno, que só aparece quando as setas entram em uso.
+    public function tocar(id: string) {
+        root.escolhida = id;
+        Teclado.em-uso = false;
+        Teclado.recolher();
+    }
+    // As setas trazem o teclado para a lista, de onde ele estiver.
+    public function andar(tecla: Tecla) {
+        Teclado.recolher();
+        Teclado.em-uso = true;
+        root.teclar(tecla);
+    }
+    public function abrir-busca() {
+        Navegacao.ir(Vista.hoje);
+        root.buscando = true;
+        Teclado.destino = Destino.busca;
+    }
+    public function fechar-busca() {
+        root.buscando = false;
+        root.buscar("");
+        Teclado.recolher();
+    }
 }
 
 export global Arrasto {
@@ -90,7 +132,12 @@ component Alvo inherits Rectangle {
 
 component LinhaSubtarefa inherits Alvo {
     in property <ItemSubtarefa> sub;
-    in property <bool> tarefa-concluida;
+    property <bool> escolhida: Teclado.na-janela && Teclado.em-uso && Tarefas.escolhida == sub.id;
+    changed escolhida => {
+        if (root.escolhida) {
+            root.ensure-visible(ScrollBehavior.smooth);
+        }
+    }
     height: 32px;
     aceita: !sub.concluida;
     opacity: Arrasto.id == sub.id ? 0.4 : 1;
@@ -139,6 +186,170 @@ component LinhaSubtarefa inherits Alvo {
             }
         }
     }
+    if root.escolhida: Contorno { border-radius: 8px; }
+}
+
+component SeletorProjeto inherits Rectangle {
+    in property <ItemTarefa> tarefa;
+    horizontal-stretch: 1;
+    min-width: 60px;
+    preferred-width: 0px;
+    height: 30px;
+    menu := ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "Sem projeto";
+                enabled: tarefa.projeto-id != "";
+                activated => { Tarefas.definir-projeto(tarefa.id, ""); }
+            }
+            for projeto in Projetos.lista: MenuItem {
+                title: projeto.nome;
+                enabled: projeto.id != tarefa.projeto-id;
+                activated => { Tarefas.definir-projeto(tarefa.id, projeto.id); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Novo projeto…";
+                activated => {
+                    Navegacao.ir(Vista.projetos);
+                    Teclado.destino = Destino.novo-projeto;
+                }
+            }
+        }
+        BotaoMenu {
+            texto: tarefa.projeto-id == "" ? "Sem projeto" : tarefa.projeto;
+            descricao: "Projeto: " + self.texto;
+            clicado => { menu.show({ x: 0px, y: root.height + 2px }); }
+            if tarefa.projeto-id != "": VerticalLayout {
+                alignment: center;
+                Bolinha { cor: tarefa.cor; }
+            }
+        }
+    }
+}
+
+component SeletorRepeticao inherits Rectangle {
+    in property <ItemTarefa> tarefa;
+    horizontal-stretch: 1;
+    min-width: 60px;
+    preferred-width: 0px;
+    height: 30px;
+    menu := ContextMenuArea {
+        Menu {
+            for opcao[i] in Tarefas.repeticoes: MenuItem {
+                title: opcao;
+                activated => { Tarefas.escolher-repeticao(tarefa.id, i); }
+            }
+        }
+        BotaoMenu {
+            texto: tarefa.repete == "" ? "Não se repete" : tarefa.repete;
+            descricao: "Repetição: " + self.texto;
+            clicado => { menu.show({ x: 0px, y: root.height + 2px }); }
+            VerticalLayout {
+                alignment: center;
+                Icone {
+                    desenho: Icones.repetir;
+                    cor: tarefa.repete == "" ? Tema.neutro : Tema.texto;
+                    tamanho: 13px;
+                }
+            }
+        }
+    }
+}
+
+component DiasDaSemana inherits HorizontalLayout {
+    in property <ItemTarefa> tarefa;
+    spacing: 4px;
+    for dia in 7: botao-dia := Clicavel {
+        property <bool> ligado: Bits.ligado(tarefa.dias-da-semana, dia);
+        descricao: ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"][dia];
+        accessible-role: checkbox;
+        accessible-checkable: true;
+        accessible-checked: self.ligado;
+        horizontal-stretch: 1;
+        height: 28px;
+        background: self.ligado ? Tema.foco : self.sobre ? Tema.borda : Tema.superficie-alta;
+        animate background { duration: 120ms; }
+        clicado => { Tarefas.alternar-dia(tarefa.id, tarefa.dias-da-semana, dia); }
+        Text {
+            text: ["D", "S", "T", "Q", "Q", "S", "S"][dia];
+            color: botao-dia.ligado ? Tema.fundo : Tema.texto-suave;
+            font-size: 12px;
+            font-weight: 600;
+        }
+    }
+}
+
+component DiaDoMes inherits HorizontalLayout {
+    in property <ItemTarefa> tarefa;
+    alignment: start;
+    spacing: 4px;
+    BotaoIcone {
+        descricao: "Um dia antes";
+        desenho: Icones.menos;
+        icone: 12px;
+        clicado => { Tarefas.mudar-dia-do-mes(tarefa.id, tarefa.dia-do-mes == 1 ? 31 : tarefa.dia-do-mes - 1); }
+    }
+    Text {
+        width: 52px;
+        text: "dia \{tarefa.dia-do-mes}";
+        color: Tema.texto;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    BotaoIcone {
+        descricao: "Um dia depois";
+        desenho: Icones.mais;
+        icone: 12px;
+        clicado => { Tarefas.mudar-dia-do-mes(tarefa.id, tarefa.dia-do-mes == 31 ? 1 : tarefa.dia-do-mes + 1); }
+    }
+    if tarefa.dia-do-mes > 28: Text {
+        text: "ou o último do mês";
+        color: Tema.texto-suave;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+}
+
+component Detalhes inherits HorizontalLayout {
+    in property <ItemTarefa> tarefa;
+    in property <bool> com-projeto;
+    alignment: start;
+    spacing: 10px;
+    if root.com-projeto: HorizontalLayout {
+        spacing: 5px;
+        VerticalLayout {
+            alignment: center;
+            Bolinha { cor: tarefa.cor; tamanho: 7px; }
+        }
+        Text {
+            min-width: 24px;
+            text: tarefa.projeto;
+            color: Tema.texto-suave;
+            font-size: 12px;
+            overflow: elide;
+        }
+    }
+    if tarefa.repete != "": HorizontalLayout {
+        spacing: 4px;
+        VerticalLayout {
+            alignment: center;
+            Icone { desenho: Icones.repetir; cor: Tema.texto-suave; tamanho: 11px; }
+        }
+        Text {
+            text: tarefa.repete;
+            color: Tema.texto-suave;
+            font-size: 12px;
+        }
+    }
+    if tarefa.subtarefas.length > 0: Text {
+        text: "\{tarefa.feitas} de \{tarefa.subtarefas.length}"
+            + (root.com-projeto || tarefa.repete != "" ? ""
+                : tarefa.subtarefas.length == 1 ? " subtarefa" : " subtarefas");
+        color: tarefa.feitas == tarefa.subtarefas.length ? Tema.recompensa : Tema.texto-suave;
+        font-size: 12px;
+    }
 }
 
 export component CartaoTarefa inherits Alvo {
@@ -146,6 +357,21 @@ export component CartaoTarefa inherits Alvo {
     in property <int> total;
     property <bool> aberta: Tarefas.aberta == tarefa.id;
     property <bool> em-foco: Tarefas.em-foco == tarefa.id;
+    property <bool> escolhida: Teclado.na-janela && Teclado.em-uso && Tarefas.escolhida == tarefa.id;
+    property <bool> com-projeto: tarefa.projeto-id != "" && Projetos.filtro == "";
+    changed escolhida => {
+        if (root.escolhida) {
+            root.ensure-visible(ScrollBehavior.smooth);
+        }
+    }
+    function abrir-ou-fechar() {
+        Tarefas.tocar(tarefa.id);
+        Tarefas.aberta = root.aberta ? "" : tarefa.id;
+    }
+    function excluir() {
+        Teclado.recolher();
+        Tarefas.excluir(tarefa.id);
+    }
 
     aceita: !tarefa.concluida;
     opacity: Arrasto.id == tarefa.id ? 0.4 : 1;
@@ -173,7 +399,7 @@ export component CartaoTarefa inherits Alvo {
             }
             MenuItem {
                 title: "Excluir tarefa";
-                activated => { Tarefas.excluir(tarefa.id); }
+                activated => { root.excluir(); }
             }
         }
 
@@ -191,7 +417,10 @@ export component CartaoTarefa inherits Alvo {
                     Caixa {
                         titulo: tarefa.titulo;
                         marcada: tarefa.concluida;
-                        alternada => { Tarefas.alternar(tarefa.id, !tarefa.concluida); }
+                        alternada => {
+                            Teclado.recolher();
+                            Tarefas.alternar(tarefa.id, !tarefa.concluida);
+                        }
                     }
                 }
                 Rectangle {
@@ -199,7 +428,7 @@ export component CartaoTarefa inherits Alvo {
                     min-width: 40px;
                     TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { Tarefas.aberta = root.aberta ? "" : tarefa.id; }
+                        clicked => { root.abrir-ou-fechar(); }
                     }
                     VerticalLayout {
                         alignment: center;
@@ -210,12 +439,17 @@ export component CartaoTarefa inherits Alvo {
                             font-weight: tarefa.concluida ? 400 : 600;
                             overflow: elide;
                         }
-                        if tarefa.subtarefas.length > 0 && !tarefa.concluida: Text {
-                            text: "\{tarefa.feitas} de \{tarefa.subtarefas.length} subtarefas";
-                            color: tarefa.feitas == tarefa.subtarefas.length ? Tema.recompensa : Tema.texto-suave;
-                            font-size: 12px;
+                        if !tarefa.concluida && (root.com-projeto || tarefa.repete != "" || tarefa.subtarefas.length > 0): Detalhes {
+                            tarefa: tarefa;
+                            com-projeto: root.com-projeto;
                         }
                     }
+                }
+                if tarefa.volta != "": Text {
+                    text: tarefa.volta;
+                    color: Tema.texto-suave;
+                    font-size: 12px;
+                    vertical-alignment: center;
                 }
                 if !tarefa.concluida: VerticalLayout {
                     alignment: center;
@@ -232,10 +466,10 @@ export component CartaoTarefa inherits Alvo {
                 VerticalLayout {
                     alignment: center;
                     BotaoIcone {
-                        descricao: root.aberta ? "Recolher" : "Ver subtarefas";
+                        descricao: root.aberta ? "Recolher" : "Abrir";
                         desenho: Icones.abrir;
                         giro: root.aberta ? 180deg : 0deg;
-                        clicado => { Tarefas.aberta = root.aberta ? "" : tarefa.id; }
+                        clicado => { root.abrir-ou-fechar(); }
                     }
                 }
             }
@@ -248,39 +482,36 @@ export component CartaoTarefa inherits Alvo {
                     pai: tarefa.id;
                     indice: i;
                 }
-                HorizontalLayout {
+                VerticalLayout {
                     padding-top: 6px;
-                    spacing: 6px;
-                    CampoTexto {
-                        height: 32px;
-                        tamanho-fonte: 13px;
-                        background: Tema.fundo;
-                        dica: "Nova subtarefa";
-                        enviado(texto) => { Tarefas.criar-subtarefa(tarefa.id, texto) }
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        lixeira := Rectangle {
-                            width: rotulo.preferred-width + 16px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        CampoTexto {
                             height: 32px;
-                            border-radius: 8px;
-                            background: toque-excluir.has-hover ? Tema.superficie-alta : transparent;
-                            accessible-role: button;
-                            accessible-label: "Excluir tarefa";
-                            accessible-action-default => { Tarefas.excluir(tarefa.id); }
-                            rotulo := Text {
-                                text: "Excluir tarefa";
-                                font-size: 12px;
-                                color: toque-excluir.has-hover ? Tema.perigo : Tema.texto-suave;
-                            }
-                            toque-excluir := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { Tarefas.excluir(tarefa.id); }
-                            }
+                            tamanho-fonte: 13px;
+                            background: Tema.fundo;
+                            dica: "Nova subtarefa";
+                            destino: Destino.nova-subtarefa;
+                            enviado(texto) => { Tarefas.criar-subtarefa(tarefa.id, texto) }
+                        }
+                        BotaoTexto {
+                            texto: "Excluir tarefa";
+                            cor-sobre: Tema.perigo;
+                            clicado => { root.excluir(); }
                         }
                     }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        SeletorProjeto { tarefa: tarefa; }
+                        SeletorRepeticao { tarefa: tarefa; }
+                    }
+                    if tarefa.dias-da-semana != 0: DiasDaSemana { tarefa: tarefa; }
+                    if tarefa.dia-do-mes != 0: DiaDoMes { tarefa: tarefa; }
                 }
             }
         }
     }
+
+    if root.escolhida: Contorno { border-radius: 12px; }
 }

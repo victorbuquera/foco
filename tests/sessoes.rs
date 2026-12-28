@@ -68,6 +68,18 @@ fn pomodoro_fica_ligado_a_tarefa_e_conta_o_tempo() {
 }
 
 #[test]
+fn a_sessao_mostra_o_titulo_novo_da_tarefa() {
+    let cena = Cena::nova();
+    let sessao = cena.pomodoro();
+    cena.passar(10);
+    let (id, titulo) = (cena.tarefa.clone(), "Editar álbum da Ana".to_owned());
+    cena.foco.executar(Comando::RenomearTarefa { id, titulo }).unwrap();
+    let atual = cena.painel().atual.unwrap();
+    assert_eq!((atual.id, atual.decorrido_ms), (sessao.id, 10 * MINUTO));
+    assert_eq!(atual.tarefa_titulo.as_deref(), Some("Editar álbum da Ana"));
+}
+
+#[test]
 fn tempo_pausado_nao_conta() {
     let cena = Cena::nova();
     cena.pomodoro();

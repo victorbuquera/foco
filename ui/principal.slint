@@ -1,7 +1,7 @@
 import { Palette } from "std-widgets.slint";
 import { Tema, Icones } from "tema.slint";
 import {
-    Registro, Vista, Navegacao, Teclado, Tecla, Destino, Timer, Fase
+    Registro, Vista, Navegacao, Teclado, Tecla, Destino, Edicao, Timer, Fase
 } from "estado.slint";
 import { BotaoIcone, Clicavel, Escopo, Icone } from "componentes.slint";
 import { Tarefas } from "tarefas.slint";
@@ -79,7 +79,9 @@ export component JanelaPrincipal inherits Window {
 
     public function recolher-foco() {
         Teclado.destino = Destino.nenhum;
+        Teclado.campo = Destino.nenhum;
         raiz.focus();
+        Edicao.fechar();
     }
     function voltar-um-passo() {
         if (root.vista == Vista.hoje && Tarefas.buscando) {
@@ -183,6 +185,11 @@ export component JanelaPrincipal inherits Window {
             keys: @keys(Control + Return);
             enabled: !raiz.repetindo && root.lista-ativa;
             activated => { Tarefas.teclar(Tecla.focar); }
+        }
+        KeyBinding {
+            keys: @keys(F2);
+            enabled: !raiz.repetindo && raiz.has-focus && root.vista == Vista.hoje;
+            activated => { Tarefas.teclar(Tecla.renomear); }
         }
         KeyBinding {
             keys: @keys(Shift + Delete);

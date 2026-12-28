@@ -120,15 +120,19 @@ impl App {
             }
             (Tecla::Esquerda, _) => self.trocar_de_projeto(-1),
             (Tecla::Direita, _) => self.trocar_de_projeto(1),
-            (Tecla::NovaSubtarefa, escolhida) => {
+            (Tecla::NovaSubtarefa | Tecla::Renomear, escolhida) => {
                 let teclado = self.principal.global::<Teclado>();
                 let a_vista = escolhida.filter(|_| teclado.get_na_janela() && teclado.get_em_uso());
-                let cartao = a_vista.map(|linha| linha.cartao).or_else(|| {
-                    linhas.into_iter().map(|linha| linha.id).find(|id| *id == tarefas.get_aberta())
-                });
-                if let Some(cartao) = cartao {
-                    tarefas.set_aberta(cartao);
-                    teclado.set_destino(Destino::NovaSubtarefa);
+                let aberta = || linhas.into_iter().find(|linha| linha.id == tarefas.get_aberta());
+                match a_vista.or_else(aberta) {
+                    Some(linha) if tecla == Tecla::Renomear => {
+                        self.principal.global::<Edicao>().set_campo(linha.id);
+                    }
+                    Some(linha) => {
+                        tarefas.set_aberta(linha.cartao);
+                        teclado.set_destino(Destino::NovaSubtarefa);
+                    }
+                    None => {}
                 }
             }
             (Tecla::Abrir, Some(linha)) => {
@@ -199,6 +203,30 @@ impl App {
         Ok(tarefas)
     }
 
+    /// A linha que tem um campo aberto e o lugar dela. Com o foco num botão são todas, porque ele pode
+    /// ser de qualquer uma.
+    fn linhas_com_o_foco(&self) -> Vec<(usize, usize, usize, SharedString)> {
+        let teclado = self.principal.global::<Teclado>();
+        let num_botao = teclado.get_num_botao();
+        let mut dona = self.principal.global::<Edicao>().get_campo();
+        if dona.is_empty() && teclado.get_campo() == Destino::NovaSubtarefa {
+            dona = self.principal.global::<Tarefas>().get_aberta();
+        }
+        let mut linhas = vec![];
+        if dona.is_empty() && !num_botao {
+            return linhas;
+        }
+        for (lista, modelo) in [&self.pendentes, &self.concluidas].into_iter().enumerate() {
+            for (linha, tarefa) in modelo.iter().enumerate() {
+                linhas.push((lista, linha, 0, tarefa.id));
+                let subtarefas = tarefa.subtarefas.iter().enumerate();
+                linhas.extend(subtarefas.map(|(indice, sub)| (lista, linha, indice + 1, sub.id)));
+            }
+        }
+        linhas.retain(|(.., id)| num_botao || *id == dona);
+        linhas
+    }
+
     pub(super) fn atualizar_tarefas(&self) -> Result<(), Erro> {
         let todas = self.listar_tarefas(Filtro::default())?;
         self.subtarefas.borrow_mut().retain(|id, _| todas.iter().any(|tarefa| tarefa.id == *id));
@@ -210,11 +238,18 @@ impl App {
         let visiveis = if filtro == Filtro::default() { todas } else { self.listar_tarefas(filtro)? };
         let (concluidas, pendentes): (Vec<_>, Vec<_>) =
             visiveis.into_iter().partition(|tarefa| tarefa.concluida_em.is_some());
+        let com_o_foco = self.linhas_com_o_foco();
         sincronizar(&self.pendentes, pendentes.into_iter().map(|t| self.item(t)).collect());
         sincronizar(&self.concluidas, concluidas.into_iter().map(|t| self.item(t)).collect());
 
         let repeticoes = opcoes_de_repeticao(&self.hoje.borrow());
         sincronizar(&self.repeticoes, repeticoes.into_iter().map(|(titulo, _)| titulo.into()).collect());
+
+        // Os elementos da tela são reaproveitados pela posição: se a tarefa mudou de lugar, o campo dela
+        // já é de outra, ou sumiu e levou o foco.
+        if self.linhas_com_o_foco() != com_o_foco {
+            self.principal.invoke_recolher_foco();
+        }
         Ok(())
     }
 

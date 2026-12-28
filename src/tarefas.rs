@@ -63,10 +63,7 @@ impl Foco {
         pai_id: Option<&str>,
         projeto_id: Option<&str>,
     ) -> Result<Tarefa, Erro> {
-        let titulo = titulo.trim();
-        if titulo.is_empty() {
-            return Err(Erro::TituloVazio);
-        }
+        let titulo = preenchido(titulo)?;
         let tarefa = Tarefa {
             id: Uuid::now_v7().to_string(),
             pai_id: pai_id.map(str::to_owned),
@@ -175,6 +172,12 @@ impl Foco {
         self.buscar_tarefa(id)
     }
 
+    pub(crate) fn renomear_tarefa(&self, id: &str, titulo: &str) -> Result<Tarefa, Erro> {
+        self.buscar_tarefa(id)?;
+        self.conn.execute("UPDATE tarefas SET titulo = ?2 WHERE id = ?1", [id, preenchido(titulo)?])?;
+        self.buscar_tarefa(id)
+    }
+
     pub(crate) fn mover_tarefa(&self, id: &str, posicao: usize) -> Result<Tarefa, Erro> {
         let tarefa = self.buscar_tarefa(id)?;
         let mut consulta = self
@@ -197,6 +200,13 @@ impl Foco {
         self.encerrar_sessao_da_tarefa(id)?;
         self.conn.execute("DELETE FROM tarefas WHERE id = ?1", [id])?;
         Ok(())
+    }
+}
+
+fn preenchido(titulo: &str) -> Result<&str, Erro> {
+    match titulo.trim() {
+        "" => Err(Erro::TituloVazio),
+        titulo => Ok(titulo),
     }
 }
 

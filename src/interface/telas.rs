@@ -8,6 +8,8 @@ use slint::platform::{
 };
 use slint::{LogicalPosition, PhysicalSize, PlatformError, SharedString, Window};
 
+use foco::comandos::Repeticao;
+
 use super::*;
 
 const HORA: i64 = 60 * 60_000;
@@ -139,9 +141,13 @@ impl Uso {
     }
 
     fn digitar(&self, texto: &str) {
+        let janela = self.app.principal.window();
         for letra in texto.chars() {
-            self.apertar(letra);
+            let text = SharedString::from(letra);
+            janela.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            janela.dispatch_event(WindowEvent::KeyReleased { text });
         }
+        self.desenhar();
     }
 
     fn clicar(&self, x: f32, y: f32) {
@@ -151,6 +157,13 @@ impl Uso {
         janela.dispatch_event(WindowEvent::PointerPressed { position, button });
         janela.dispatch_event(WindowEvent::PointerReleased { position, button });
         self.desenhar();
+    }
+
+    /// Se há um cursor de texto nesta altura da janela. Nenhuma letra tem uma coluna clara tão alta.
+    fn mostra_o_cursor(&self, meio: usize) -> bool {
+        let foto = self.app.principal.window().take_snapshot().unwrap();
+        let linhas: Vec<_> = foto.as_slice().chunks(foto.width() as usize).skip(meio - 7).take(14).collect();
+        (0..linhas[0].len()).any(|x| linhas.iter().all(|linha| linha[x].r > 200))
     }
 
     fn ir(&self, vista: Vista) {
@@ -209,6 +222,10 @@ impl Uso {
 
     fn concluidas(&self) -> Vec<String> {
         self.app.concluidas.iter().map(|tarefa| tarefa.titulo.into()).collect()
+    }
+
+    fn subtarefas(&self, tarefa: &str) -> Vec<String> {
+        self.tarefa(tarefa).subtarefas.iter().map(|sub| sub.titulo.into()).collect()
     }
 
     /// O título de quem está com o contorno do teclado.
@@ -444,8 +461,7 @@ fn alt_com_seta_move_a_subtarefa_dentro_da_tarefa() {
     uso.apertar(Key::DownArrow);
     for _ in 0..2 {
         uso.com(&[Key::Alt], Key::DownArrow);
-        let subtarefas: Vec<_> = uso.tarefa("Casamento").subtarefas.iter().map(|sub| sub.titulo).collect();
-        assert_eq!(subtarefas, ["Tratar", "Separar"]);
+        assert_eq!(uso.subtarefas("Casamento"), ["Tratar", "Separar"]);
         assert_eq!(uso.escolhida(), "Separar");
     }
     assert_eq!(uso.pendentes(), ["Casamento", "Ensaio"]);
@@ -485,8 +501,7 @@ fn ctrl_shift_n_escreve_uma_subtarefa_na_escolhida() {
         uso.apertar(Key::Escape);
         uso.apertar(Key::DownArrow);
     }
-    let subtarefas: Vec<_> = uso.tarefa("Ensaio").subtarefas.iter().map(|sub| sub.titulo).collect();
-    assert_eq!(subtarefas, ["Separar", "Tratar"]);
+    assert_eq!(uso.subtarefas("Ensaio"), ["Separar", "Tratar"]);
 }
 
 #[test]
@@ -811,6 +826,399 @@ fn na_virada_do_dia_a_tarefa_volta_e_o_habito_recomeca() {
 }
 
 #[test]
+fn f2_renomeia_a_tarefa_escolhida_sem_abrir_o_cartao() {
+    let uso = Uso::com_tarefas(&["Editar", "Exportar"]);
+    uso.apertar(Key::DownArrow);
+    uso.apertar(Key::F2);
+    uso.digitar(" o álbum");
+    uso.apertar(Key::Return);
+    assert_eq!(uso.pendentes(), ["Editar o álbum", "Exportar"]);
+    assert_eq!(uso.tarefas().get_aberta(), "");
+
+    // O teclado volta para a lista, na mesma tarefa.
+    assert_eq!(uso.escolhida(), "Editar o álbum");
+    uso.apertar(Key::Space);
+    assert_eq!(uso.pendentes(), ["Exportar"]);
+
+    uso.tarefas().set_mostrar_concluidas(true);
+    uso.apertar(Key::DownArrow);
+    uso.apertar(Key::F2);
+    uso.digitar(" da Ana");
+    uso.apertar(Key::Return);
+    assert_eq!(uso.concluidas(), ["Editar o álbum da Ana"]);
+}
+
+#[test]
+fn f2_renomeia_a_subtarefa_escolhida() {
+    let uso = Uso::com_tarefas(&["Casamento"]);
+    uso.criar_subtarefa("Casamento", "Separar");
+    uso.criar_subtarefa("Casamento", "Tratar");
+    uso.apertar(Key::DownArrow);
+    uso.apertar(Key::Return);
+    uso.apertar(Key::DownArrow);
+    uso.apertar(Key::DownArrow);
+    uso.apertar(Key::F2);
+    uso.digitar(" as fotos");
+    uso.apertar(Key::Return);
+    assert_eq!(uso.pendentes(), ["Casamento"]);
+    assert_eq!(uso.subtarefas("Casamento"), ["Separar", "Tratar as fotos"]);
+    assert_eq!(uso.escolhida(), "Tratar as fotos");
+}
+
+#[test]
+fn f2_sem_ninguem_escolhido_vale_para_o_cartao_aberto() {
+    let uso = Uso::com_tarefas(&["Editar", "Exportar"]);
+    uso.apertar(Key::F2);
+    uso.clicar(100.0, 336.0);
+    uso.apertar(Key::F2);
+    uso.digitar(" hoje");
+    uso.apertar(Key::Return);
+    assert_eq!(uso.pendentes(), ["Editar", "Exportar hoje"]);
+}
+
+#[test]
+fn clicar_no_titulo_abre_o_cartao_e_depois_renomeia() {
+    let uso = Uso::com_tarefas(&["Editar"]);
+    uso.criar_subtarefa("Editar", "Separar");
+    uso.clicar(100.0, 269.0);
+    assert_eq!(uso.tarefas().get_aberta(), uso.id("Editar"));
+
+    // O cursor fica onde se clicou: antes da primeira letra e, na subtarefa, depois da última.
+    uso.clicar(75.0, 269.0);
+    uso.digitar("Não ");
+    uso.apertar(Key::Return);
+    uso.clicar(200.0, 318.0);
+    uso.digitar(" as fotos");
+    uso.apertar(Key::Return);
+    assert_eq!(uso.pendentes(), ["Não Editar"]);
+    assert_eq!(uso.subtarefas("Não Editar"), ["Separar as fotos"]);
+    assert_eq!(uso.tarefas().get_aberta(), uso.id("Não Editar"));
+}
+
+#[test]
+fn clicar_ao_lado_do_titulo_fecha_o_cartao() {
+    let uso = Uso::com_tarefas(&["Editar"]);
+    uso.clicar(100.0, 276.0);
+    assert_eq!(uso.tarefas().get_aberta(), uso.id("Editar"));
+    uso.clicar(200.0, 276.0);
+    assert_eq!(uso.tarefas().get_aberta(), "");
+}
+
+#[test]
+fn clicar_num_titulo_tira_o_teclado_da_outra_tarefa() {
+    let uso = Uso::com_tarefas(&["Editar", "Exportar"]);
+    uso.clicar(100.0, 276.0);
+    uso.apertar(Key::DownArrow);
+    assert_eq!(uso.escolhida(), "Exportar");
+    uso.clicar(100.0, 276.0);
+    uso.apertar(Key::Return);
+    assert_eq!(uso.escolhida(), "");
+    uso.apertar(Key::Space);
+    assert_eq!(uso.pendentes(), ["Editar", "Exportar"]);
+
+    // As setas continuam de onde se clicou.
+    uso.apertar(Key::DownArrow);
+    assert_eq!(uso.escolhida(), "Exportar");
+}
+
+#[test]
+fn o_menu_da_tarefa_renomeia() {
+    let uso = Uso::com_tarefas(&["Editar", "Exportar"]);
+    let renomear_pelo_menu = |y: f32| {
+        let janela = uso.app.principal.window();
+        let (position, button) = (LogicalPosition::new(100.0, y), PointerEventButton::Right);
+        janela.dispatch_event(WindowEvent::PointerPressed { position, button });
+        janela.dispatch_event(WindowEvent::PointerReleased { position, button });
+        uso.desenhar();
+        uso.apertar(Key::DownArrow);
+        uso.apertar(Key::Return);
+    };
+    renomear_pelo_menu(276.0);
+    uso.digitar(" o álbum");
+    // Pedir de novo não atrapalha. O menu do Windows, ao contrário do daqui, nem tira o foco do campo.
+    uso.tarefas().invoke_renomear(uso.id("Editar"));
+    uso.desenhar();
+    uso.digitar(" da Ana");
+    // Ir para a outra grava esta.
+    renomear_pelo_menu(336.0);
+    assert_eq!(uso.pendentes(), ["Editar o álbum da Ana", "Exportar"]);
+    uso.digitar(" tudo");
+    uso.apertar(Key::Return);
+    assert_eq!(uso.pendentes(), ["Editar o álbum da Ana", "Exportar tudo"]);
+    assert_eq!(uso.tarefas().get_aberta(), "");
+}
+
+#[test]
+fn esc_e_titulo_em_branco_deixam_a_tarefa_como_estava() {
+    let uso = Uso::com_tarefas(&["Editar"]);
+    uso.apertar(Key::DownArrow);
+    uso.apertar(Key::F2);
+    uso.digitar(" o álbum");
+    uso.apertar(Key::Escape);
+    assert_eq!(uso.pendentes(), ["Editar"]);
+    assert_eq!(uso.escolhida(), "Editar", "o Esc só sai do campo");
+
+    uso.apertar(Key::F2);
+    uso.ctrl("a");
+    uso.apertar(Key::Delete);
+    uso.apertar(Key::Return);
+    assert_eq!(uso.pendentes(), ["Editar"]);
+    assert!(!uso.app.principal.get_erro().is_empty());
+
+    uso.apertar(Key::F2);
+    uso.digitar(" tudo");
+    uso.apertar(Key::Return);
+    assert_eq!(uso.pendentes(), ["Editar tudo"]);
+    assert!(uso.app.principal.get_erro().is_empty());
+}
+
+#[test]
+fn sair_do_titulo_de_qualquer_jeito_grava_o_que_foi_escrito() {
+    let saidas: [(&str, fn(&Uso)); 10] = [
+        ("Tab", |uso| uso.apertar(Key::Tab)),
+        ("um lugar vazio", |uso| uso.clicar(200.0, 700.0)),
+        ("outra tela", |uso| uso.ctrl("2")),
+        ("outra janela", |uso| {
+            uso.app.principal.window().dispatch_event(WindowEvent::WindowActiveChanged(false));
+        }),
+        ("fechar a janela", |uso| uso.app.principal.window().dispatch_event(WindowEvent::CloseRequested)),
+        ("outro campo", |uso| uso.clicar(160.0, 180.0)),
+        ("a seta do cartão", |uso| uso.clicar(382.0, 336.0)),
+        ("concluir", |uso| uso.clicar(58.0, 336.0)),
+        ("outro projeto", |uso| uso.filtrar("Estúdio")),
+        ("excluir a vizinha", |uso| {
+            uso.fazer(Comando::ExcluirTarefa { id: uso.id("Exportar").into() });
+        }),
+    ];
+    for aberto in [false, true] {
+        for (saida, sair) in saidas {
+            let uso = Uso::novo();
+            uso.criar_projeto("Estúdio");
+            for titulo in ["Exportar", "Editar"] {
+                uso.criar(titulo, None);
+            }
+            uso.apertar(Key::DownArrow);
+            uso.apertar(Key::DownArrow);
+            if aberto {
+                uso.apertar(Key::Return);
+            }
+            uso.apertar(Key::F2);
+            uso.digitar(" o álbum");
+            sair(&uso);
+            uso.desenhar();
+            uso.filtrar("");
+            let titulos: Vec<_> = uso.todas().into_iter().map(|tarefa| tarefa.titulo).collect();
+            assert!(titulos.iter().any(|t| t == "Editar o álbum"), "{saida}, aberto: {aberto}: {titulos:?}");
+        }
+    }
+}
+
+#[test]
+fn o_titulo_novo_aparece_no_timer_das_duas_janelas() {
+    let uso = Uso::com_tarefas(&["Editar"]);
+    uso.apertar(Key::DownArrow);
+    uso.ctrl(Key::Return);
+    let timers = || {
+        let principal = uso.app.principal.global::<Timer>().get_estado().tarefa;
+        [principal, uso.app.flutuante.global::<Timer>().get_estado().tarefa]
+    };
+    uso.apertar(Key::F2);
+    uso.digitar(" o álbum");
+    uso.apertar(Key::Return);
+    assert_eq!(timers(), ["Editar o álbum"; 2]);
+
+    // Entrar no modo foco no meio da escrita também grava.
+    uso.apertar(Key::F2);
+    uso.digitar(" da Ana");
+    uso.ctrl("m");
+    assert!(uso.app.flutuante.window().is_visible());
+    assert_eq!(timers(), ["Editar o álbum da Ana"; 2]);
+}
+
+#[test]
+fn na_volta_de_outra_janela_o_titulo_continua_aberto() {
+    let uso = Uso::com_tarefas(&["Editar"]);
+    let janela = uso.app.principal.window();
+    uso.apertar(Key::DownArrow);
+    uso.apertar(Key::F2);
+    uso.digitar(" o álbum");
+    for ativa in [false, true] {
+        janela.dispatch_event(WindowEvent::WindowActiveChanged(ativa));
+        uso.desenhar();
+    }
+    uso.digitar(" da Ana");
+    uso.apertar(Key::Return);
+    assert_eq!(uso.pendentes(), ["Editar o álbum da Ana"]);
+    assert_eq!(uso.escolhida(), "Editar o álbum da Ana");
+}
+
+#[test]
+fn o_titulo_nao_vai_para_quem_tomou_o_lugar_da_linha() {
+    let uso = Uso::com_tarefas(&["Casamento"]);
+    for titulo in ["Separar", "Tratar", "Enviar"] {
+        uso.criar_subtarefa("Casamento", titulo);
+    }
+    uso.clicar(100.0, 269.0);
+    uso.clicar(200.0, 350.0);
+    uso.digitar(" as fotos");
+    // Conclui a de cima, e as de baixo sobem.
+    uso.clicar(76.0, 318.0);
+    uso.digitar(" x");
+    uso.apertar(Key::Return);
+    assert_eq!(uso.subtarefas("Casamento"), ["Tratar as fotos", "Enviar", "Separar"]);
+}
+
+#[test]
+fn a_virada_do_dia_e_o_timer_gravam_o_titulo_aberto() {
+    let uso = Uso::com_tarefas(&["Regar as plantas", "Editar"]);
+    let regar = Comando::DefinirRepeticao {
+        tarefa_id: uso.id("Regar as plantas").into(),
+        repeticao: Some(Repeticao::DiasDaSemana((0..7).collect())),
+    };
+    uso.fazer(regar);
+    uso.apertar(Key::DownArrow);
+    uso.apertar(Key::Space);
+    uso.apertar(Key::F2);
+    uso.digitar(" o álbum");
+    // A que se repete volta para cima da que está sendo escrita.
+    uso.hora.set(uso.hora.get() + DIA);
+    uso.app.virar_o_dia().unwrap();
+    uso.desenhar();
+    assert_eq!(uso.pendentes(), ["Regar as plantas", "Editar o álbum"]);
+    uso.digitar("x");
+    uso.apertar(Key::Return);
+    assert_eq!(uso.pendentes(), ["Regar as plantas", "Editar o álbum"]);
+
+    uso.fazer(Comando::IniciarCronometro { tarefa_id: uso.id("Regar as plantas").into() });
+    uso.apertar(Key::DownArrow);
+    uso.apertar(Key::UpArrow);
+    uso.apertar(Key::F2);
+    uso.digitar(" da sala");
+    uso.app.principal.global::<Timer>().invoke_concluir_tarefa();
+    uso.desenhar();
+    assert_eq!(uso.pendentes(), ["Editar o álbum"]);
+    assert_eq!(uso.concluidas(), ["Regar as plantas da sala"]);
+}
+
+#[test]
+fn o_espaco_do_fim_continua_no_campo_na_volta_de_outra_janela() {
+    let uso = Uso::com_tarefas(&["Editar"]);
+    let janela = uso.app.principal.window();
+    uso.apertar(Key::DownArrow);
+    uso.apertar(Key::F2);
+    uso.digitar(" o álbum ");
+    for ativa in [false, true] {
+        janela.dispatch_event(WindowEvent::WindowActiveChanged(ativa));
+        uso.desenhar();
+    }
+    uso.digitar("da Ana");
+    uso.apertar(Key::Return);
+    assert_eq!(uso.pendentes(), ["Editar o álbum da Ana"]);
+}
+
+#[test]
+fn f2_traz_para_a_tela_o_titulo_que_estava_fora_dela() {
+    let titulos: Vec<_> = (1..=20).map(|numero| format!("Tarefa {numero}")).collect();
+    let uso = Uso::com_tarefas(&titulos.iter().map(String::as_str).collect::<Vec<_>>());
+    let janela = uso.app.principal.window();
+    uso.clicar(100.0, 276.0);
+    let (position, delta_x, delta_y) = (LogicalPosition::new(200.0, 400.0), 0.0, -2000.0);
+    janela.dispatch_event(WindowEvent::PointerScrolled { position, delta_x, delta_y });
+    uso.desenhar();
+    uso.apertar(Key::F2);
+    // A lista desliza até lá.
+    std::thread::sleep(Duration::from_millis(400));
+    uso.digitar("m");
+    // O cabeçalho do cartão aparece inteiro, encostado no alto da lista.
+    assert!(uso.mostra_o_cursor(210 + 26));
+}
+
+#[test]
+fn os_atalhos_continuam_quando_o_cartao_com_o_foco_some() {
+    let escolher = |uso: &Uso| uso.apertar(Key::DownArrow);
+    let casos: [(&str, fn(&Uso)); 3] = [
+        ("título", |uso| uso.apertar(Key::F2)),
+        ("subtarefa nova", |uso| uso.com(&[Key::Control, Key::Shift], "N")),
+        ("botão", |uso| {
+            // Do campo da subtarefa nova ao botão de excluir.
+            uso.com(&[Key::Control, Key::Shift], "N");
+            uso.tab(1);
+        }),
+    ];
+    // O das concluídas some quando a lista delas se fecha.
+    let uso = Uso::com_tarefas(&["Mercado"]);
+    escolher(&uso);
+    uso.apertar(Key::Space);
+    uso.clicar(60.0, 370.0);
+    assert!(uso.tarefas().get_mostrar_concluidas());
+    escolher(&uso);
+    uso.apertar(Key::F2);
+    uso.digitar(" amanhã");
+    uso.clicar(60.0, 370.0);
+    assert!(!uso.tarefas().get_mostrar_concluidas());
+    assert_eq!(uso.concluidas(), ["Mercado amanhã"]);
+    uso.ctrl("2");
+    assert_eq!(uso.vista(), Vista::Registro);
+
+    for (caso, entrar) in casos {
+        let uso = Uso::com_tarefas(&["Mercado"]);
+        uso.criar_projeto("Estúdio");
+        escolher(&uso);
+        entrar(&uso);
+        uso.filtrar("Estúdio");
+        uso.ctrl("2");
+        assert_eq!(uso.vista(), Vista::Registro, "{caso}");
+    }
+
+    // O título novo pode não combinar com a busca.
+    for saida in [Key::Return, Key::Tab] {
+        let uso = Uso::com_tarefas(&["Editar o álbum", "Álbum da família"]);
+        uso.ctrl("f");
+        uso.digitar("album");
+        escolher(&uso);
+        uso.apertar(Key::F2);
+        uso.ctrl("a");
+        uso.digitar("Retocar");
+        uso.apertar(saida);
+        assert_eq!(uso.pendentes(), ["Álbum da família"]);
+        uso.ctrl("2");
+        assert_eq!(uso.vista(), Vista::Registro);
+    }
+}
+
+#[test]
+fn escolher_o_projeto_nao_tira_o_foco_da_tarefa_nova() {
+    let uso = Uso::com_tarefas(&["Mercado"]);
+    uso.criar_projeto("Estúdio");
+    uso.ctrl("n");
+    uso.digitar("Site");
+    uso.filtrar("Estúdio");
+    uso.apertar(Key::Return);
+    assert_eq!(uso.pendentes(), ["Site"]);
+}
+
+#[test]
+fn os_campos_acompanham_o_cursor_num_texto_comprido() {
+    let uso = Uso::com_tarefas(&["Mercado"]);
+    let campos: [(&str, usize, fn(&Uso)); 2] = [
+        ("tarefa nova", 180, |uso| uso.ctrl("n")),
+        ("título", 276, |uso| {
+            uso.apertar(Key::DownArrow);
+            uso.apertar(Key::F2);
+        }),
+    ];
+    for (campo, meio, entrar) in campos {
+        assert!(!uso.mostra_o_cursor(meio), "{campo}: isso não é o cursor");
+        entrar(&uso);
+        uso.digitar(&"palavra ".repeat(12));
+        for letra in ["m", "i", "r", "a"] {
+            uso.digitar(letra);
+            assert!(uso.mostra_o_cursor(meio), "{campo}: o cursor não aparece depois de {letra}");
+        }
+    }
+}
+
+#[test]
 fn renomear_grava_ao_sair_do_campo_e_desfaz_com_esc() {
     let uso = Uso::novo();
     uso.criar_projeto("Casa");
@@ -851,4 +1259,11 @@ fn renomear_grava_ao_sair_do_campo_e_desfaz_com_esc() {
     uso.apertar(Key::Tab);
     assert_eq!(nomes(), ["Aluguel", "Estúdio"]);
     assert!(!uso.app.principal.get_erro().is_empty());
+
+    uso.criar_habito("Alongar");
+    uso.ir(Vista::Habitos);
+    uso.clicar(200.0, 218.0);
+    uso.digitar(" cedo");
+    uso.apertar(Key::Return);
+    assert_eq!(uso.habitos().get_lista().row_data(0).unwrap().nome, "Alongar cedo");
 }

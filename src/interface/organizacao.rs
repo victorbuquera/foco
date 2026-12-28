@@ -40,11 +40,14 @@ impl App {
 
     fn renomear(&self, id: SharedString, nome: SharedString) {
         let e_projeto = self.projetos.iter().any(|projeto| projeto.id == id);
+        let e_habito = self.habitos.iter().any(|habito| habito.id == id);
         let (id, nome) = (id.into(), nome.into());
         self.fazer(if e_projeto {
             Comando::RenomearProjeto { id, nome }
-        } else {
+        } else if e_habito {
             Comando::RenomearHabito { id, nome }
+        } else {
+            Comando::RenomearTarefa { id, titulo: nome }
         });
     }
 

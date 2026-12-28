@@ -540,6 +540,7 @@ impl App {
     }
 
     fn entrar_no_modo_foco(&self) -> Result<(), PlatformError> {
+        self.principal.global::<Edicao>().invoke_terminar();
         let flutuante = self.flutuante.window();
         let posicao = self.posicao_flutuante.get().or_else(|| posicao_na_tela(&self.principal));
         // Escondida enquanto estava minimizada, ela volta sozinha para onde o usuário a deixou.

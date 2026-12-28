@@ -238,10 +238,55 @@ export component Caixa inherits Rectangle {
     }
 }
 
+// Um texto de uma linha que acompanha o cursor. O TextInput sozinho fica parado no começo do texto.
+export component LinhaDeTexto inherits Rectangle {
+    in-out property <string> texto <=> entrada.text;
+    in property <string> descricao;
+    in property <color> cor: Tema.texto;
+    in property <length> tamanho-fonte <=> entrada.font-size;
+    in property <int> peso <=> entrada.font-weight;
+    out property <bool> com-foco: entrada.has-focus;
+    out property <bool> vazia: entrada.text == "" && entrada.preedit-text == "";
+    callback aceita <=> entrada.accepted;
+    callback editada <=> entrada.edited;
+    callback tecla <=> entrada.key-pressed;
+    property <length> recuo;
+
+    public function selecionar-tudo() {
+        entrada.select-all();
+    }
+    public function ir-para-o-comeco() {
+        entrada.set-selection-offsets(0, 0);
+    }
+    public function ir-para-o-fim() {
+        // O que passa do fim vale como o fim.
+        entrada.set-selection-offsets(1000000, 1000000);
+    }
+
+    forward-focus: entrada;
+    clip: true;
+
+    entrada := TextInput {
+        x: min(0px, max(root.width - self.width, root.recuo));
+        // O cursor do fim fica depois do texto, e o que passa da largura não é desenhado.
+        width: max(root.width, self.preferred-width + self.text-cursor-width);
+        height: 100%;
+        single-line: true;
+        vertical-alignment: center;
+        color: root.cor;
+        selection-background-color: Tema.foco;
+        selection-foreground-color: Tema.fundo;
+        accessible-label: root.descricao;
+        cursor-position-changed(lugar) => {
+            root.recuo = clamp(root.recuo, -lugar.x, root.width - self.text-cursor-width - lugar.x);
+        }
+    }
+}
+
 export component CampoTexto inherits Rectangle {
     in property <string> dica;
     in property <length> tamanho-fonte: 14px;
-    in-out property <string> texto <=> entrada.text;
+    in-out property <string> texto <=> entrada.texto;
     in property <Destino> destino;
     property <bool> chamado: root.destino != Destino.nenhum && Teclado.destino == root.destino;
     // Devolve true quando o texto foi aceito e o campo pode ser limpo.
@@ -250,17 +295,19 @@ export component CampoTexto inherits Rectangle {
     // A seta para baixo, que num campo de uma linha não faz nada.
     callback desceu();
     public function enviar() {
-        if (root.enviado(entrada.text)) {
-            entrada.text = "";
+        if (root.enviado(entrada.texto)) {
+            entrada.texto = "";
         }
         entrada.focus();
     }
     function atender() {
         if (root.chamado) {
             Teclado.destino = Destino.nenhum;
+            // Quem já nasce com o foco não avisa que ele chegou.
+            Teclado.campo = root.destino;
             entrada.focus();
             if (root.destino == Destino.busca) {
-                entrada.select-all();
+                entrada.selecionar-tudo();
             }
         }
     }
@@ -271,40 +318,40 @@ export component CampoTexto inherits Rectangle {
     horizontal-stretch: 1;
     border-radius: 10px;
     border-width: 1px;
-    border-color: entrada.has-focus ? Tema.foco : Tema.borda;
+    border-color: entrada.com-foco ? Tema.foco : Tema.borda;
     background: Tema.superficie;
-    clip: true;
     animate border-color { duration: 120ms; }
 
     Text {
         x: 12px;
         width: parent.width - 24px;
-        visible: entrada.text == "" && entrada.preedit-text == "";
+        visible: entrada.vazia;
         text: root.dica;
         color: Tema.texto-suave;
         font-size: root.tamanho-fonte;
         overflow: elide;
         vertical-alignment: center;
     }
-    entrada := TextInput {
+    entrada := LinhaDeTexto {
         x: 12px;
         width: parent.width - 24px;
-        height: 100%;
-        single-line: true;
-        vertical-alignment: center;
-        color: Tema.texto;
-        font-size: root.tamanho-fonte;
-        selection-background-color: Tema.foco;
-        selection-foreground-color: Tema.fundo;
-        accessible-label: root.dica;
-        accepted => { root.enviar(); }
-        edited => { root.editado(self.text); }
-        key-pressed(evento) => {
+        tamanho-fonte: root.tamanho-fonte;
+        descricao: root.dica;
+        aceita => { root.enviar(); }
+        editada => { root.editado(self.texto); }
+        tecla(evento) => {
             if (evento.text == Key.DownArrow) {
                 root.desceu();
                 return accept;
             }
             reject
+        }
+        changed com-foco => {
+            if (self.com-foco) {
+                Teclado.campo = root.destino;
+            } else if (Teclado.campo == root.destino && Teclado.alguem-tem-o-foco()) {
+                Teclado.campo = Destino.nenhum;
+            }
         }
     }
 }

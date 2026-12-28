@@ -8,7 +8,7 @@ export enum Classe { trabalho, distracao, neutro, ignorado }
 // Os campos que recebem o foco de longe, por um atalho ou por um botão de outra tela.
 export enum Destino { nenhum, nova-tarefa, nova-subtarefa, busca, novo-projeto, novo-habito }
 export enum Tecla {
-    cima, baixo, esquerda, direita, abrir, concluir, focar, subir, descer, excluir, nova-subtarefa
+    cima, baixo, esquerda, direita, abrir, concluir, focar, subir, descer, excluir, nova-subtarefa, renomear
 }
 
 export struct ItemSubtarefa {
@@ -127,8 +127,14 @@ export global Teclado {
     in-out property <bool> em-uso;
     // O campo que recebe o foco assim que estiver na tela.
     in-out property <Destino> destino;
+    // O que já está com ele.
+    in-out property <Destino> campo;
     // Devolve o foco à janela. Quem some da tela com o foco leva os atalhos junto.
     callback recolher();
+    // Com outra janela na frente, ninguém desta tem o foco, mas ele volta para onde estava.
+    public pure function alguem-tem-o-foco() -> bool {
+        root.na-janela || root.num-botao || TextInputInterface.text-input-focused
+    }
 }
 
 export global Navegacao {
@@ -155,7 +161,6 @@ export global Navegacao {
         }
     }
     function mostrar(destino: Vista) {
-        Edicao.terminar();
         Teclado.recolher();
         root.vista = destino;
         if (destino == Vista.registro) {
@@ -164,16 +169,24 @@ export global Navegacao {
     }
 }
 
-// O nome de projeto ou de hábito que está sendo escrito e ainda não foi gravado.
+// O nome que se está mudando, de um projeto, de um hábito ou de uma tarefa.
 export global Edicao {
+    // De quem é o campo aberto. Pôr um id aqui abre o dele.
+    in-out property <string> campo;
+    // O que já foi escrito e ainda não foi gravado.
     in-out property <string> id;
     in-out property <string> nome;
     callback gravar(string, string);
     public function terminar() {
         if (root.id != "") {
-            root.gravar(root.id, root.nome);
+            let id = root.id;
             root.id = "";
+            root.gravar(id, root.nome);
         }
+    }
+    public function fechar() {
+        root.campo = "";
+        root.terminar();
     }
 }
 

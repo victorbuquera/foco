@@ -289,7 +289,10 @@ export component VistaHoje inherits VerticalLayout {
         if Tarefas.concluidas.length > 0: Clicavel {
             height: 36px;
             descricao: "Mostrar concluídas";
-            clicado => { Tarefas.mostrar-concluidas = !Tarefas.mostrar-concluidas; }
+            clicado => {
+                Teclado.recolher();
+                Tarefas.mostrar-concluidas = !Tarefas.mostrar-concluidas;
+            }
             HorizontalLayout {
                 padding-left: 8px;
                 spacing: 8px;

@@ -37,6 +37,7 @@ pub enum Comando {
     /// Conclui também as subtarefas e encerra a sessão ligada a elas.
     ConcluirTarefa { id: String },
     ReabrirTarefa { id: String },
+    RenomearTarefa { id: String, titulo: String },
     /// `posicao` começa em 0 e segue a ordem de `ListarTarefas`, entre tarefas do mesmo nível.
     MoverTarefa { id: String, posicao: usize },
     ExcluirTarefa { id: String },
@@ -260,6 +261,9 @@ impl Foco {
             Comando::ListarTarefas(filtro) => Resposta::Tarefas(self.listar_tarefas(&filtro)?),
             Comando::ConcluirTarefa { id } => Resposta::TarefaAtualizada(self.concluir_tarefa(&id)?),
             Comando::ReabrirTarefa { id } => Resposta::TarefaAtualizada(self.reabrir_tarefa(&id)?),
+            Comando::RenomearTarefa { id, titulo } => {
+                Resposta::TarefaAtualizada(self.renomear_tarefa(&id, &titulo)?)
+            }
             Comando::MoverTarefa { id, posicao } => {
                 Resposta::TarefaAtualizada(self.mover_tarefa(&id, posicao)?)
             }

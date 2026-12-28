@@ -1,4 +1,4 @@
-use foco::comandos::{Comando, Erro, Filtro, Foco, Resposta, Tarefa};
+use foco::comandos::{Comando, Erro, Filtro, Foco, Repeticao, Resposta, Tarefa};
 use serde_json::json;
 
 fn criar(foco: &Foco, titulo: &str) -> Tarefa {
@@ -30,6 +30,13 @@ fn titulos(tarefas: &[Tarefa]) -> Vec<&str> {
 fn concluir(foco: &Foco, id: &str) -> Tarefa {
     match foco.executar(Comando::ConcluirTarefa { id: id.into() }) {
         Ok(Resposta::TarefaAtualizada(tarefa)) => tarefa,
+        outra => panic!("resposta inesperada: {outra:?}"),
+    }
+}
+
+fn renomear(foco: &Foco, id: &str, titulo: &str) -> Result<Tarefa, Erro> {
+    match foco.executar(Comando::RenomearTarefa { id: id.into(), titulo: titulo.into() })? {
+        Resposta::TarefaAtualizada(tarefa) => Ok(tarefa),
         outra => panic!("resposta inesperada: {outra:?}"),
     }
 }
@@ -150,6 +157,48 @@ fn move_tarefas_e_subtarefas() {
 }
 
 #[test]
+fn renomear_muda_so_o_titulo() {
+    let foco = Foco::em_memoria().unwrap();
+    let a = criar(&foco, "A");
+    criar_sub(&foco, &a, "A1");
+    criar(&foco, "B");
+    let Ok(Resposta::Projeto(projeto)) = foco.executar(Comando::CriarProjeto { nome: "P".into() }) else {
+        panic!("o projeto devia ter sido criado");
+    };
+    let tarefa_id = || a.id.clone();
+    foco.executar(Comando::DefinirProjeto { tarefa_id: tarefa_id(), projeto_id: Some(projeto.id) }).unwrap();
+    let repeticao = Some(Repeticao::DiaDoMes(5));
+    foco.executar(Comando::DefinirRepeticao { tarefa_id: tarefa_id(), repeticao }).unwrap();
+    concluir(&foco, &a.id);
+
+    let mut esperadas = listar(&foco);
+    assert_eq!(titulos(&esperadas), ["B", "A"]);
+    esperadas[1].titulo = "Álbum da Ana".into();
+    assert_eq!(renomear(&foco, &a.id, "  Álbum da Ana \n").unwrap(), esperadas[1]);
+    assert_eq!(listar(&foco), esperadas);
+}
+
+#[test]
+fn renomeia_subtarefas_e_aceita_titulos_repetidos() {
+    let foco = Foco::em_memoria().unwrap();
+    let a = criar(&foco, "A");
+    criar_sub(&foco, &a, "A1");
+    let a2 = criar_sub(&foco, &a, "A2");
+    renomear(&foco, &a2.id, "A1").unwrap();
+    let lista = listar(&foco);
+    assert_eq!(titulos(&lista), ["A"]);
+    assert_eq!(titulos(&lista[0].subtarefas), ["A1", "A1"]);
+}
+
+#[test]
+fn recusa_renomear_para_um_titulo_em_branco() {
+    let foco = Foco::em_memoria().unwrap();
+    let a = criar(&foco, "A");
+    assert!(matches!(renomear(&foco, &a.id, " \n"), Err(Erro::TituloVazio)));
+    assert_eq!(listar(&foco), [a]);
+}
+
+#[test]
 fn excluir_tarefa_leva_as_subtarefas_junto() {
     let foco = Foco::em_memoria().unwrap();
     let a = criar(&foco, "A");
@@ -169,6 +218,7 @@ fn comandos_com_id_inexistente_dao_erro() {
     for comando in [
         Comando::ConcluirTarefa { id: id() },
         Comando::ReabrirTarefa { id: id() },
+        Comando::RenomearTarefa { id: id(), titulo: "X".into() },
         Comando::MoverTarefa { id: id(), posicao: 0 },
         Comando::ExcluirTarefa { id: id() },
     ] {
@@ -182,6 +232,7 @@ fn comandos_novos_funcionam_por_json() {
     let a = criar(&foco, "A");
     for comando in [
         json!({"comando": "criar_subtarefa", "tarefa_id": a.id, "titulo": "A1"}),
+        json!({"comando": "renomear_tarefa", "id": a.id, "titulo": "A2"}),
         json!({"comando": "mover_tarefa", "id": a.id, "posicao": 0}),
         json!({"comando": "iniciar_pomodoro", "tarefa_id": a.id}),
         json!({"comando": "pausar_sessao"}),

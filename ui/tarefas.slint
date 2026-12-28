@@ -1,10 +1,11 @@
 import { Tema, Icones } from "tema.slint";
 import {
-    ItemTarefa, ItemSubtarefa, Projetos, Teclado, Tecla, Destino, Navegacao, Vista, Bits
+    ItemTarefa, ItemSubtarefa, Projetos, Teclado, Tecla, Destino, Navegacao, Vista, Bits, Edicao
 } from "estado.slint";
 import {
     Icone, Clicavel, BotaoIcone, BotaoTexto, BotaoMenu, Bolinha, Caixa, CampoTexto, Contorno
 } from "componentes.slint";
+import { NomeEditavel } from "edicao.slint";
 
 export global Tarefas {
     in property <[ItemTarefa]> pendentes;
@@ -39,6 +40,12 @@ export global Tarefas {
         root.escolhida = id;
         Teclado.em-uso = false;
         Teclado.recolher();
+    }
+    public function renomear(id: string) {
+        if (Edicao.campo != id) {
+            root.tocar(id);
+            Edicao.campo = id;
+        }
     }
     // As setas trazem o teclado para a lista, de onde ele estiver.
     public function andar(tecla: Tecla) {
@@ -130,6 +137,53 @@ component Alvo inherits Rectangle {
     }
 }
 
+// O campo passa dos lados do texto, que assim não sai do lugar quando ele se abre.
+component TituloDaTarefa inherits Rectangle {
+    in property <string> id;
+    in property <string> titulo;
+    in property <color> cor;
+    in property <length> tamanho-fonte;
+    in property <int> peso: 400;
+    // Num cartão fechado, o clique é para abrir: o campo só aparece quando alguém pede.
+    in property <bool> editavel: true;
+    // O clique ao lado do texto não é para editar.
+    in property <bool> justo;
+    // O título pode estar fora da tela quando pedem o campo dele.
+    callback chamado();
+    horizontal-stretch: 1;
+    min-width: 40px;
+    height: rotulo.preferred-height;
+
+    rotulo := Text {
+        width: 100%;
+        visible: !root.editavel && Edicao.campo != root.id;
+        text: root.titulo;
+        color: root.cor;
+        font-size: root.tamanho-fonte;
+        font-weight: root.peso;
+        overflow: elide;
+    }
+    if root.editavel || Edicao.campo == root.id: NomeEditavel {
+        property <length> inteiro: parent.width + 2 * self.margem;
+        margem: 5px;
+        x: -self.margem;
+        width: root.justo && Edicao.campo != root.id ? min(self.inteiro, self.largura-do-nome) : self.inteiro;
+        height: parent.height + 6px;
+        border-radius: 6px;
+        id: root.id;
+        nome: root.titulo;
+        descricao: "Título da tarefa";
+        cor: root.cor;
+        tamanho-fonte: root.tamanho-fonte;
+        peso: root.peso;
+        chamado => { root.chamado(); }
+        tocado => {
+            Tarefas.escolhida = root.id;
+            Teclado.em-uso = false;
+        }
+    }
+}
+
 component LinhaSubtarefa inherits Alvo {
     in property <ItemSubtarefa> sub;
     property <bool> escolhida: Teclado.na-janela && Teclado.em-uso && Tarefas.escolhida == sub.id;
@@ -155,13 +209,15 @@ component LinhaSubtarefa inherits Alvo {
                 alternada => { Tarefas.alternar(sub.id, !sub.concluida); }
             }
         }
-        Text {
-            horizontal-stretch: 1;
-            text: sub.titulo;
-            color: sub.concluida ? Tema.texto-suave : Tarefas.em-foco == sub.id ? Tema.foco : Tema.texto;
-            font-size: 13px;
-            vertical-alignment: center;
-            overflow: elide;
+        VerticalLayout {
+            alignment: center;
+            TituloDaTarefa {
+                id: sub.id;
+                titulo: sub.titulo;
+                cor: sub.concluida ? Tema.texto-suave : Tarefas.em-foco == sub.id ? Tema.foco : Tema.texto;
+                tamanho-fonte: 13px;
+                chamado => { root.ensure-visible(ScrollBehavior.smooth); }
+            }
         }
         if !sub.concluida: VerticalLayout {
             alignment: center;
@@ -388,6 +444,10 @@ export component CartaoTarefa inherits Alvo {
     ContextMenuArea {
         Menu {
             MenuItem {
+                title: "Renomear tarefa";
+                activated => { Tarefas.renomear(tarefa.id); }
+            }
+            MenuItem {
                 title: "Mover para cima";
                 enabled: !tarefa.concluida && root.indice > 0;
                 activated => { Tarefas.mover(tarefa.id, root.indice - 1); }
@@ -423,7 +483,7 @@ export component CartaoTarefa inherits Alvo {
                         }
                     }
                 }
-                Rectangle {
+                centro := Rectangle {
                     horizontal-stretch: 1;
                     min-width: 40px;
                     TouchArea {
@@ -432,12 +492,16 @@ export component CartaoTarefa inherits Alvo {
                     }
                     VerticalLayout {
                         alignment: center;
-                        Text {
-                            text: tarefa.titulo;
-                            color: tarefa.concluida ? Tema.texto-suave : Tema.texto;
-                            font-size: 14px;
-                            font-weight: tarefa.concluida ? 400 : 600;
-                            overflow: elide;
+                        spacing: 2px;
+                        TituloDaTarefa {
+                            id: tarefa.id;
+                            titulo: tarefa.titulo;
+                            cor: tarefa.concluida ? Tema.texto-suave : Tema.texto;
+                            tamanho-fonte: 14px;
+                            peso: tarefa.concluida ? 400 : 600;
+                            editavel: root.aberta;
+                            justo: true;
+                            chamado => { centro.ensure-visible(ScrollBehavior.smooth); }
                         }
                         if !tarefa.concluida && (root.com-projeto || tarefa.repete != "" || tarefa.subtarefas.length > 0): Detalhes {
                             tarefa: tarefa;

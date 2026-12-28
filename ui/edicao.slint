@@ -1,76 +1,118 @@
 import { Tema } from "tema.slint";
 import { Edicao, Teclado } from "estado.slint";
-import { BotaoTexto } from "componentes.slint";
+import { BotaoTexto, LinhaDeTexto } from "componentes.slint";
 
 // Um nome que se muda no lugar. Sair do campo ou Enter grava; Esc desfaz.
 export component NomeEditavel inherits Rectangle {
     in property <string> id;
     in property <string> nome;
     in property <string> descricao;
+    in property <color> cor: Tema.texto;
+    in property <length> tamanho-fonte: 15px;
+    in property <int> peso: 600;
+    in property <length> margem: 8px;
+    out property <length> largura-do-nome: rotulo.preferred-width + 2 * root.margem;
+    property <bool> aberto: Edicao.campo == root.id;
+    // O campo se abriu com um clique ou com o Tab.
+    callback tocado();
+    // Ou alguém pediu de longe.
+    callback chamado();
+
+    function atender() {
+        if (root.aberto && !entrada.com-foco) {
+            entrada.focus();
+            entrada.ir-para-o-fim();
+            root.chamado();
+        }
+    }
+    function mostrar-o-nome() {
+        entrada.texto = root.nome;
+        entrada.ir-para-o-comeco();
+    }
+    init => { root.atender(); }
+    changed aberto => {
+        if (root.aberto) {
+            root.atender();
+        } else {
+            // Se o nome não foi aceito, volta o de antes.
+            root.mostrar-o-nome();
+        }
+    }
+    // O campo solta o nome da lista assim que alguém escreve nele.
+    changed nome => {
+        if (!root.aberto) {
+            root.mostrar-o-nome();
+        }
+    }
+
     height: 32px;
     min-width: 60px;
     horizontal-stretch: 1;
     border-radius: 8px;
     border-width: 1px;
-    border-color: entrada.has-focus ? Tema.foco : toque.has-hover ? Tema.borda : transparent;
-    background: entrada.has-focus ? Tema.fundo : transparent;
-    clip: true;
+    border-color: entrada.com-foco ? Tema.foco : toque.has-hover ? Tema.borda : transparent;
+    background: entrada.com-foco ? Tema.fundo : transparent;
     animate border-color { duration: 120ms; }
 
-    // O campo solta o nome da lista assim que alguém escreve nele.
-    changed nome => { entrada.text = root.nome; }
-
     // O campo corta um nome comprido sem avisar, então só aparece enquanto se escreve nele.
-    Text {
-        x: 8px;
-        width: parent.width - 16px;
+    rotulo := Text {
+        x: root.margem;
+        width: parent.width - 2 * root.margem;
         height: 100%;
-        visible: !entrada.has-focus;
+        visible: !entrada.com-foco;
         text: root.nome;
-        color: Tema.texto;
-        font-size: 15px;
-        font-weight: 600;
+        color: root.cor;
+        font-size: root.tamanho-fonte;
+        font-weight: root.peso;
         vertical-alignment: center;
         overflow: elide;
     }
-    entrada := TextInput {
-        x: 8px;
-        width: parent.width - 16px;
-        height: 100%;
-        text: root.nome;
-        single-line: true;
-        vertical-alignment: center;
-        color: self.has-focus ? Tema.texto : transparent;
-        font-size: 15px;
-        font-weight: 600;
-        selection-background-color: Tema.foco;
-        selection-foreground-color: Tema.fundo;
-        accessible-label: root.descricao;
-        edited => {
-            Edicao.id = root.id;
-            Edicao.nome = self.text;
-        }
-        accepted => { Teclado.recolher(); }
-        key-pressed(evento) => {
-            if (evento.text == Key.Escape) {
-                Edicao.id = "";
-                Teclado.recolher();
-                return accept;
-            }
-            reject
-        }
-        changed has-focus => {
-            if (!self.has-focus) {
-                Edicao.terminar();
-                // Se o nome não foi aceito, volta o de antes.
-                self.text = root.nome;
-            }
-        }
-    }
     toque := TouchArea {
         mouse-cursor: text;
-        enabled: !entrada.has-focus;
-        clicked => { entrada.focus(); }
+        // O clique em cima do texto é do próprio campo, que põe o cursor ali. Aqui só chega o da margem.
+        clicked => {
+            entrada.focus();
+            if (self.mouse-x < root.margem) {
+                entrada.ir-para-o-comeco();
+            } else {
+                entrada.ir-para-o-fim();
+            }
+        }
+        entrada := LinhaDeTexto {
+            x: root.margem;
+            width: parent.width - 2 * root.margem;
+            texto: root.nome;
+            cor: self.com-foco ? Tema.texto : transparent;
+            tamanho-fonte: root.tamanho-fonte;
+            peso: root.peso;
+            descricao: root.descricao;
+            editada => {
+                Edicao.id = root.id;
+                Edicao.nome = self.texto;
+            }
+            aceita => { Teclado.recolher(); }
+            tecla(evento) => {
+                if (evento.text == Key.Escape) {
+                    Edicao.id = "";
+                    Teclado.recolher();
+                    return accept;
+                }
+                reject
+            }
+            changed com-foco => {
+                if (self.com-foco) {
+                    if (!root.aberto) {
+                        Edicao.campo = root.id;
+                        root.tocado();
+                    }
+                    return;
+                }
+                Edicao.terminar();
+                if (root.aberto && Teclado.alguem-tem-o-foco()) {
+                    Edicao.campo = "";
+                }
+            }
+        }
     }
 }
 

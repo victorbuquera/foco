@@ -4,13 +4,13 @@ use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use foco::comandos::{DiaDoResumo, Faixa, Resumo, Sequencia, TempoDaTarefa};
+use foco::comandos::{DiaDoResumo, Faixa, Resumo, Sequencia, TempoDaTarefa, horario_da_faixa};
+use foco::texto::{contar, duracao_curta, tempo_de_uso};
 use slint::{ComponentHandle, PlatformError, SharedString, VecModel, Window};
 
 use crate::interface::{
     BarraDeUso, BarraDoDia, ColunaDoDia, DadosDoPainel, DiaDoCalendario, HoraDoDia, JanelaPainel,
-    LinhaDeTarefa, MesDoCalendario, ResumoDaConstancia, ResumoDeHoje, ResumoDoPeriodo, classe, duracao_curta,
-    horario, sincronizar, tempo_de_uso,
+    LinhaDeTarefa, MesDoCalendario, ResumoDaConstancia, ResumoDeHoje, ResumoDoPeriodo, classe, sincronizar,
 };
 use crate::lugar;
 
@@ -22,7 +22,6 @@ const FAIXA_MS: i64 = 10 * MINUTO_MS;
 const FAIXAS_POR_HORA: usize = 6;
 /// Horas que aparecem mesmo sem nada registrado.
 const HORAS_DO_DIA: Range<usize> = 8..18;
-const TRECHO_MINIMO_MS: i64 = 25 * MINUTO_MS;
 /// Diferenças menores que esta não querem dizer nada.
 const EMPATE_MS: i64 = 5 * MINUTO_MS;
 const ESCALA_MINIMA: i64 = 4;
@@ -118,7 +117,10 @@ fn resumir_hoje(resumo: &Resumo) -> ResumoDeHoje {
             (format!("{diferenca} {lado} da sua média até esta hora"), acima)
         }
     };
-    let trecho = melhor_trecho(&resumo.faixas);
+    let trecho = resumo.melhor_trecho().map(|(faixas, foco_ms)| {
+        let (de, ate) = (horario_da_faixa(faixas.start), horario_da_faixa(faixas.end));
+        (faixas, format!("Melhor trecho: {de} a {ate}, {} de foco", duracao_curta(foco_ms)))
+    });
     let primeira = horas_visiveis(resumo).start * FAIXAS_POR_HORA;
     ResumoDeHoje {
         data: data_por_extenso(&hoje.data, hoje.dia_da_semana).into(),
@@ -134,33 +136,6 @@ fn resumir_hoje(resumo: &Resumo) -> ResumoDeHoje {
         trecho_inicio: trecho.as_ref().map_or(0, |(faixas, _)| (faixas.start - primeira) as i32),
         trecho_colunas: trecho.as_ref().map_or(0, |(faixas, _)| faixas.len() as i32),
     }
-}
-
-/// As faixas seguidas com foco em pelo menos metade do tempo que somam mais foco.
-fn melhor_trecho(faixas: &[Faixa]) -> Option<(Range<usize>, String)> {
-    let mut inicio = 0;
-    let mut melhor = (0..0, 0);
-    for trecho in faixas.chunk_by(|a, b| focada(a) == focada(b)) {
-        let fim = inicio + trecho.len();
-        let foco_ms = trecho.iter().map(|faixa| faixa.foco_ms).sum();
-        if focada(&trecho[0]) && foco_ms > melhor.1 {
-            melhor = (inicio..fim, foco_ms);
-        }
-        inicio = fim;
-    }
-    let (faixas, foco_ms) = melhor;
-    (foco_ms >= TRECHO_MINIMO_MS).then(|| {
-        let (de, ate) = (horario_da_faixa(faixas.start), horario_da_faixa(faixas.end));
-        (faixas, format!("Melhor trecho: {de} a {ate}, {} de foco", duracao_curta(foco_ms)))
-    })
-}
-
-fn focada(faixa: &Faixa) -> bool {
-    faixa.foco_ms >= FAIXA_MS / 2
-}
-
-fn horario_da_faixa(posicao: usize) -> String {
-    horario(posicao as i64 * FAIXA_MS)
 }
 
 fn horas_visiveis(resumo: &Resumo) -> Range<usize> {
@@ -430,10 +405,6 @@ fn mes_e_dia(data: &str) -> (usize, usize) {
     let mut numeros = data.split('-').skip(1).map(|numero| numero.parse().expect("data do Foco é ISO"));
     let mut proximo = || numeros.next().expect("data do Foco tem mês e dia");
     (proximo(), proximo())
-}
-
-fn contar(quantos: u32, um: &str, varios: &str) -> String {
-    format!("{quantos} {}", if quantos == 1 { um } else { varios })
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::Range;
 
 use rusqlite::params;
 use serde::Serialize;
@@ -7,6 +8,7 @@ use crate::categorias::Categoria;
 use crate::comandos::{Erro, Foco};
 use crate::rastreio::{Totais, Uso, nota};
 use crate::sessoes::POMODORO_COMPLETO;
+use crate::texto::horario;
 
 /// Medidas de um dia ou de vários, com as mesmas regras de `Dia` e `Painel`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -93,11 +95,12 @@ pub struct Sequencia {
 }
 
 /// Um dia do calendário local, da meia-noite de `inicio` até a de `fim`.
-struct Data {
-    texto: String,
+pub(crate) struct Data {
+    /// Como em "2026-12-27".
+    pub texto: String,
     dia_da_semana: u32,
-    inicio: i64,
-    fim: i64,
+    pub inicio: i64,
+    pub fim: i64,
 }
 
 const DIA_MS: i64 = 24 * 60 * 60_000;
@@ -111,6 +114,14 @@ const DIAS_DO_CALENDARIO: u32 = 26 * 7;
 const HISTORICO_MAXIMO: u32 = 3_660;
 /// O tempo de um pomodoro já faz o dia contar na sequência.
 const FOCO_MINIMO_MS: i64 = 25 * 60_000;
+const TRECHO_MINIMO_MS: i64 = 25 * 60_000;
+
+impl Resumo {
+    /// O melhor trecho de foco de hoje: as posições em `faixas` e o foco que somam.
+    pub fn melhor_trecho(&self) -> Option<(Range<usize>, i64)> {
+        melhor_trecho(&self.faixas)
+    }
+}
 
 impl Foco {
     pub(crate) fn consultar_resumo(&self, dias: u32) -> Result<Resumo, Erro> {
@@ -146,8 +157,8 @@ impl Foco {
             dias: resumidos,
             foco_anterior_ms: self.foco_anterior(&datas[datas.len() - 2 * dias], agora - dias as i64 * DIA_MS)?,
             horas_ms,
-            usos: self.usos_desde(periodo[0].inicio)?,
-            tarefas: self.tempo_por_tarefa(periodo[0].inicio)?,
+            usos: self.usos(periodo[0].inicio, i64::MAX)?,
+            tarefas: self.tempo_por_tarefa(periodo[0].inicio, i64::MAX)?,
             faixas: hoje,
             decorrido_hoje_ms,
             media_ate_agora_ms: media_ate(da_media, decorrido_hoje_ms),
@@ -160,13 +171,8 @@ impl Foco {
     }
 
     pub(crate) fn consultar_sequencia(&self) -> Result<Sequencia, Erro> {
-        let primeira: Option<i64> =
-            self.conn.query_row("SELECT min(iniciada_em) FROM sessoes", [], |linha| linha.get(0))?;
-        let historico = primeira.map_or(0, |primeira| (self.agora() - primeira) / DIA_MS + 2);
-        let quantos = historico.clamp(DIAS_DO_CALENDARIO.into(), HISTORICO_MAXIMO.into()) as u32;
-
-        let mut dias = Vec::with_capacity(quantos as usize);
-        for data in self.ultimos_dias(quantos)? {
+        let mut dias = vec![];
+        for data in self.historico()? {
             let foco_ms = self.totais(data.inicio, data.fim)?.foco_ms;
             dias.push(FocoDoDia { data: data.texto, dia_da_semana: data.dia_da_semana, foco_ms });
         }
@@ -189,8 +195,20 @@ impl Foco {
         })
     }
 
+    /// Do primeiro dia de uso até hoje, e nunca menos que o calendário.
+    pub(crate) fn historico(&self) -> Result<Vec<Data>, Erro> {
+        let primeiro: Option<i64> = self.conn.query_row(
+            "SELECT min(quando) FROM (SELECT min(iniciada_em) AS quando FROM sessoes
+                                      UNION ALL SELECT min(concluida_em) FROM tarefas)",
+            [],
+            |linha| linha.get(0),
+        )?;
+        let dias = primeiro.map_or(0, |primeiro| (self.agora() - primeiro) / DIA_MS + 2);
+        self.ultimos_dias(dias.clamp(DIAS_DO_CALENDARIO.into(), HISTORICO_MAXIMO.into()) as u32)
+    }
+
     /// Do mais antigo até hoje.
-    fn ultimos_dias(&self, quantos: u32) -> Result<Vec<Data>, Erro> {
+    pub(crate) fn ultimos_dias(&self, quantos: u32) -> Result<Vec<Data>, Erro> {
         let mut consulta = self.conn.prepare_cached(
             "WITH RECURSIVE atras(n) AS (SELECT ?2 - 1 UNION ALL SELECT n - 1 FROM atras WHERE n > 0),
              dias(dia) AS (
@@ -211,7 +229,7 @@ impl Foco {
         Ok(dias.collect::<Result<_, _>>()?)
     }
 
-    fn balanco(&self, de: i64, ate: i64) -> Result<Balanco, Erro> {
+    pub(crate) fn balanco(&self, de: i64, ate: i64) -> Result<Balanco, Erro> {
         let Totais { foco_ms, distracao_ms, neutro_ms } = self.totais(de, ate)?;
         Ok(Balanco {
             foco_ms,
@@ -233,20 +251,21 @@ impl Foco {
         if ja_usava { Ok(Some(self.totais(primeiro.inicio, ate)?.foco_ms)) } else { Ok(None) }
     }
 
-    fn tempo_por_tarefa(&self, desde: i64) -> Result<Vec<TempoDaTarefa>, Erro> {
+    pub(crate) fn tempo_por_tarefa(&self, de: i64, ate: i64) -> Result<Vec<TempoDaTarefa>, Erro> {
         let mut consulta = self.conn.prepare_cached(&format!(
             "SELECT raiz.id, raiz.titulo, raiz.concluida_em IS NOT NULL,
-                    sum(max(coalesce(encerrada_em, pausada_em, ?2) - iniciada_em - pausado_ms, 0)
+                    sum(max(coalesce(encerrada_em, pausada_em, ?3) - iniciada_em - pausado_ms, 0)
                         - (SELECT coalesce(sum(a.encerrada_em - a.iniciada_em), 0) FROM atividades a
                            WHERE a.sessao_id = s.id AND a.categoria = 'distracao')) AS foco_ms,
                     coalesce(sum({POMODORO_COMPLETO}), 0)
              FROM sessoes s
              JOIN tarefas t ON t.id = s.tarefa_id
              JOIN tarefas raiz ON raiz.id = coalesce(t.pai_id, t.id)
-             WHERE tipo NOT IN ('descanso', 'automatica') AND coalesce(encerrada_em, pausada_em, ?2) >= ?1
+             WHERE tipo NOT IN ('descanso', 'automatica')
+               AND coalesce(encerrada_em, pausada_em, ?3) >= ?1 AND coalesce(encerrada_em, pausada_em, ?3) < ?2
              GROUP BY raiz.id HAVING foco_ms > 0 ORDER BY foco_ms DESC, raiz.titulo"
         ))?;
-        let tarefas = consulta.query_map([desde, self.agora()], |linha| {
+        let tarefas = consulta.query_map([de, ate, self.agora()], |linha| {
             Ok(TempoDaTarefa {
                 id: linha.get(0)?,
                 titulo: linha.get(1)?,
@@ -258,7 +277,7 @@ impl Foco {
         Ok(tarefas.collect::<Result<_, _>>()?)
     }
 
-    fn faixas(&self, dia: &Data) -> Result<Vec<Faixa>, Erro> {
+    pub(crate) fn faixas(&self, dia: &Data) -> Result<Vec<Faixa>, Erro> {
         let mut faixas = vec![Faixa::default(); FAIXAS_POR_DIA];
         let mut nomes = vec![HashMap::<String, i64>::new(); FAIXAS_POR_DIA];
         // Cada faixa só tem dez minutos: o que o rastreio viu fora das sessões ocupa a parte dele.
@@ -339,6 +358,27 @@ impl Data {
             inicio = proxima;
         }
     }
+}
+
+/// As faixas seguidas com foco em pelo menos metade do tempo que somam mais foco.
+pub(crate) fn melhor_trecho(faixas: &[Faixa]) -> Option<(Range<usize>, i64)> {
+    let focada = |faixa: &Faixa| faixa.foco_ms >= FAIXA_MS / 2;
+    let mut inicio = 0;
+    let mut melhor = (0..0, 0);
+    for trecho in faixas.chunk_by(|a, b| focada(a) == focada(b)) {
+        let fim = inicio + trecho.len();
+        let foco_ms = trecho.iter().map(|faixa| faixa.foco_ms).sum();
+        if focada(&trecho[0]) && foco_ms > melhor.1 {
+            melhor = (inicio..fim, foco_ms);
+        }
+        inicio = fim;
+    }
+    Some(melhor).filter(|(_, foco_ms)| *foco_ms >= TRECHO_MINIMO_MS)
+}
+
+/// A hora em que começa a faixa dessa posição.
+pub fn horario_da_faixa(posicao: usize) -> String {
+    horario(posicao as i64 * FAIXA_MS)
 }
 
 fn somar<'a>(balancos: impl Iterator<Item = &'a Balanco>) -> Balanco {

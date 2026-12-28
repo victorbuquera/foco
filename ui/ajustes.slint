@@ -73,6 +73,12 @@ export component VistaAjustes inherits ScrollView {
             ligada: Registro.rastreando;
             clicado => { Registro.alternar-rastreio(); }
         }
+        Preferencia {
+            titulo: "Resumo no Obsidian";
+            explicacao: "Quando o dia acaba, o Foco escreve um resumo no fim da nota do dia, na pasta Diário.";
+            ligada: Ajustes.resumo-no-obsidian;
+            clicado => { Ajustes.alternar-resumo(); }
+        }
         Linha {
             titulo: "Categorias";
             explicacao: "O que conta como trabalho, o que é distração e o que o Foco nunca olha.";

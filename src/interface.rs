@@ -9,6 +9,7 @@ use foco::comandos::{
 };
 use foco::icone;
 use foco::janela::{Janela, Observador};
+use foco::texto::{duracao_curta, horario, tempo_de_uso};
 use slint::{
     CloseRequestResponse, ComponentHandle, DataTransfer, Global, Image, Model, ModelRc, PhysicalPosition,
     PlatformError, SharedPixelBuffer, SharedString, TimerMode, VecModel,
@@ -26,6 +27,8 @@ const ATUALIZACAO_DO_REGISTRO: Duration = Duration::from_secs(1);
 const ATUALIZACAO_DO_QUADRO: Duration = Duration::from_secs(5);
 /// Mais espaçada porque percorre o histórico inteiro.
 const ATUALIZACAO_DA_SEQUENCIA: Duration = Duration::from_secs(60);
+/// Para o resumo sair logo depois da meia-noite, com o app aberto.
+const GRAVACAO_DOS_RESUMOS: Duration = Duration::from_secs(30);
 const MINUTO_MS: i64 = 60_000;
 const HORA_MS: i64 = 60 * MINUTO_MS;
 /// Um intervalo menor que isto não se vê numa linha de uma hora.
@@ -64,6 +67,8 @@ struct App {
     /// Cantos acesos no ícone que está na barra de tarefas.
     cantos_acesos: Cell<Option<u32>>,
     rastreando: Cell<Option<bool>>,
+    /// O erro na tela é o do resumo, que some quando a gravação voltar a dar certo.
+    resumo_falhou: Cell<bool>,
 }
 
 pub fn rodar(foco: Foco, instancia: Instancia, na_bandeja: bool) -> Result<(), Box<dyn Error>> {
@@ -90,6 +95,7 @@ pub fn rodar(foco: Foco, instancia: Instancia, na_bandeja: bool) -> Result<(), B
         posicao_flutuante: Cell::default(),
         cantos_acesos: Cell::default(),
         rastreando: Cell::default(),
+        resumo_falhou: Cell::default(),
     });
     app.ligar_tarefas();
     app.ligar_registro();
@@ -101,6 +107,7 @@ pub fn rodar(foco: Foco, instancia: Instancia, na_bandeja: bool) -> Result<(), B
     app.atualizar_tarefas()?;
     app.atualizar_painel()?;
     app.atualizar_registro()?;
+    app.gravar_resumos();
 
     let _relogios = [
         a_cada(&app, ATUALIZACAO, App::atualizar),
@@ -110,6 +117,10 @@ pub fn rodar(foco: Foco, instancia: Instancia, na_bandeja: bool) -> Result<(), B
         }),
         a_cada(&app, ATUALIZACAO_DO_QUADRO, |app| Ok(app.atualizar_quadro()?)),
         a_cada(&app, ATUALIZACAO_DA_SEQUENCIA, |app| Ok(app.atualizar_sequencia()?)),
+        a_cada(&app, GRAVACAO_DOS_RESUMOS, |app| {
+            app.gravar_resumos();
+            Ok(())
+        }),
     ];
 
     app.bandeja.show()?;
@@ -221,6 +232,10 @@ impl App {
         ajustes.on_alternar_inicio(ao_chamar(self, |app| {
             let ligado = !app.principal.global::<Ajustes>().get_iniciar_com_windows();
             app.fazer(Comando::DefinirInicioComWindows { ligado });
+        }));
+        ajustes.on_alternar_resumo(ao_chamar(self, |app| {
+            let ligado = !app.principal.global::<Ajustes>().get_resumo_no_obsidian();
+            app.fazer(Comando::DefinirResumoNoObsidian { ligado });
         }));
     }
 
@@ -443,8 +458,18 @@ impl App {
         let Resposta::Ajustes(ajustes) = self.foco.executar(Comando::ConsultarAjustes)? else {
             unreachable!("ConsultarAjustes sempre devolve Ajustes");
         };
-        self.principal.global::<Ajustes>().set_iniciar_com_windows(ajustes.iniciar_com_windows);
+        let na_tela = self.principal.global::<Ajustes>();
+        na_tela.set_iniciar_com_windows(ajustes.iniciar_com_windows);
+        na_tela.set_resumo_no_obsidian(ajustes.resumo_no_obsidian);
         Ok(())
+    }
+
+    fn gravar_resumos(&self) {
+        let erro = self.foco.executar(Comando::GravarResumos).err();
+        let falhou = erro.is_some();
+        if self.resumo_falhou.replace(falhou) || falhou {
+            self.mostrar_erro(erro);
+        }
     }
 
     fn quadro_a_vista(&self) -> bool {
@@ -701,19 +726,6 @@ fn texto(sessao: &Sessao, campo: impl Fn(&Sessao) -> Option<&String>) -> SharedS
     campo(sessao).map(SharedString::from).unwrap_or_default()
 }
 
-pub(crate) fn duracao_curta(ms: i64) -> String {
-    let minutos = ms / 60_000;
-    match (minutos / 60, minutos % 60) {
-        (0, minutos) => format!("{minutos}min"),
-        (horas, 0) => format!("{horas}h"),
-        (horas, minutos) => format!("{horas}h{minutos:02}"),
-    }
-}
-
-pub(crate) fn tempo_de_uso(ms: i64) -> String {
-    if (1..MINUTO_MS).contains(&ms) { "menos de 1min".into() } else { duracao_curta(ms) }
-}
-
 pub(crate) fn classe(categoria: Categoria) -> Classe {
     match categoria {
         Categoria::Trabalho => Classe::Trabalho,
@@ -768,11 +780,6 @@ fn desenhar_dia(dia: &Dia) -> (Vec<SharedString>, Vec<ParteDoDia>) {
         }
     }
     (horas, partes)
-}
-
-pub(crate) fn horario(desde_a_meia_noite_ms: i64) -> String {
-    let minutos = desde_a_meia_noite_ms / MINUTO_MS;
-    format!("{}:{:02}", minutos / 60, minutos % 60)
 }
 
 /// O nome que mais tempo ficou na frente e quantos outros apareceram junto.
@@ -887,11 +894,5 @@ mod tests {
     #[test]
     fn dia_sem_registro_nao_desenha_nada() {
         assert_eq!(desenhar_dia(&dia(&[])), (vec![], vec![]));
-    }
-
-    #[test]
-    fn uso_curto_nao_aparece_como_zero() {
-        assert_eq!(tempo_de_uso(59_000), "menos de 1min");
-        assert_eq!(tempo_de_uso(125_000), "2min");
     }
 }

@@ -1,3 +1,4 @@
+use rusqlite::OptionalExtension;
 use serde::Serialize;
 
 use crate::comandos::{Erro, Foco};
@@ -7,6 +8,7 @@ use crate::inicializacao::Inicializacao;
 pub struct Ajustes {
     /// Verdadeiro só quando o Windows vai mesmo abrir o Foco: desativado no Gerenciador de Tarefas, é falso.
     pub iniciar_com_windows: bool,
+    pub resumo_no_obsidian: bool,
 }
 
 const LIGADO: &str = "ligado";
@@ -15,7 +17,10 @@ const INICIAR_COM_WINDOWS: &str = "iniciar_com_windows";
 impl Foco {
     pub(crate) fn consultar_ajustes(&self) -> Result<Ajustes, Erro> {
         let no_windows = self.inicializacao.as_ref().is_none_or(Inicializacao::ligada);
-        Ok(Ajustes { iniciar_com_windows: self.ajuste_ligado(INICIAR_COM_WINDOWS)? && no_windows })
+        Ok(Ajustes {
+            iniciar_com_windows: self.ajuste_ligado(INICIAR_COM_WINDOWS)? && no_windows,
+            resumo_no_obsidian: self.resumo_no_obsidian()?,
+        })
     }
 
     pub(crate) fn definir_inicio_com_windows(&self, ligado: bool) -> Result<Ajustes, Erro> {
@@ -36,9 +41,13 @@ impl Foco {
         Ok(())
     }
 
+    pub(crate) fn ajuste(&self, chave: &str) -> Result<Option<String>, Erro> {
+        let sql = "SELECT valor FROM ajustes WHERE chave = ?1";
+        Ok(self.conn.query_row(sql, [chave], |linha| linha.get(0)).optional()?)
+    }
+
     pub(crate) fn ajuste_ligado(&self, chave: &str) -> Result<bool, Erro> {
-        let sql = "SELECT EXISTS (SELECT 1 FROM ajustes WHERE chave = ?1 AND valor = ?2)";
-        Ok(self.conn.query_row(sql, [chave, LIGADO], |linha| linha.get(0))?)
+        Ok(self.ajuste(chave)?.as_deref() == Some(LIGADO))
     }
 }
 

@@ -11,7 +11,16 @@ fn ajustes(foco: &Foco, comando: Comando) -> Ajustes {
 #[test]
 fn iniciar_com_o_windows_nasce_desligado() {
     let foco = Foco::em_memoria().unwrap();
-    assert_eq!(ajustes(&foco, Comando::ConsultarAjustes), Ajustes { iniciar_com_windows: false });
+    assert!(!ajustes(&foco, Comando::ConsultarAjustes).iniciar_com_windows);
+}
+
+#[test]
+fn resumo_no_obsidian_nasce_ligado_e_fica_como_o_usuario_deixou() {
+    let foco = Foco::em_memoria().unwrap();
+    assert!(ajustes(&foco, Comando::ConsultarAjustes).resumo_no_obsidian);
+    assert!(!ajustes(&foco, Comando::DefinirResumoNoObsidian { ligado: false }).resumo_no_obsidian);
+    assert!(!ajustes(&foco, Comando::ConsultarAjustes).resumo_no_obsidian);
+    assert!(ajustes(&foco, Comando::DefinirResumoNoObsidian { ligado: true }).resumo_no_obsidian);
 }
 
 #[test]
@@ -38,6 +47,6 @@ fn ajustes_podem_ser_mudados_por_json() {
     let resposta = foco.executar(serde_json::from_value(comando).unwrap()).unwrap();
     assert_eq!(
         serde_json::to_value(resposta).unwrap(),
-        json!({"tipo": "ajustes", "dados": {"iniciar_com_windows": true}})
+        json!({"tipo": "ajustes", "dados": {"iniciar_com_windows": true, "resumo_no_obsidian": true}})
     );
 }

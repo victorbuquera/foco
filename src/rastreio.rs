@@ -169,7 +169,7 @@ impl Foco {
             distracao_ms,
             neutro_ms,
             trechos: self.trechos_desde(inicio)?,
-            usos: self.usos_desde(inicio)?,
+            usos: self.usos(inicio, i64::MAX)?,
         })
     }
 
@@ -286,12 +286,13 @@ impl Foco {
         Ok(trechos)
     }
 
-    pub(crate) fn usos_desde(&self, inicio: i64) -> Result<Vec<Uso>, Erro> {
+    pub(crate) fn usos(&self, de: i64, ate: i64) -> Result<Vec<Uso>, Erro> {
         let mut consulta = self.conn.prepare_cached(
             "SELECT nome, categoria, sum(encerrada_em - iniciada_em) AS total FROM atividades
-             WHERE encerrada_em >= ?1 GROUP BY nome, categoria HAVING total > 0 ORDER BY total DESC, nome",
+             WHERE encerrada_em >= ?1 AND encerrada_em < ?2
+             GROUP BY nome, categoria HAVING total > 0 ORDER BY total DESC, nome",
         )?;
-        let usos = consulta.query_map([inicio], |linha| {
+        let usos = consulta.query_map([de, ate], |linha| {
             Ok(Uso { nome: linha.get(0)?, categoria: linha.get(1)?, total_ms: linha.get(2)? })
         })?;
         Ok(usos.collect::<Result<_, _>>()?)

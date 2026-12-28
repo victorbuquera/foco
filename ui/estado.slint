@@ -66,8 +66,10 @@ export struct ParteDoDia {
 
 export global Ajustes {
     in property <bool> iniciar-com-windows;
+    in property <bool> resumo-no-obsidian;
     callback abrir();
     callback alternar-inicio();
+    callback alternar-resumo();
 }
 
 export global Registro {

@@ -2,7 +2,7 @@
 //! por [`Foco::executar`].
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
@@ -13,7 +13,9 @@ use crate::inicializacao::Inicializacao;
 pub use crate::ajustes::Ajustes;
 pub use crate::categorias::{Categoria, Regra};
 pub use crate::rastreio::{Atividade, Dia, Trecho, Uso};
-pub use crate::resumo::{Balanco, DiaDoResumo, Faixa, FocoDoDia, Resumo, Sequencia, TempoDaTarefa};
+pub use crate::resumo::{
+    Balanco, DiaDoResumo, Faixa, FocoDoDia, Resumo, Sequencia, TempoDaTarefa, horario_da_faixa,
+};
 pub use crate::sessoes::{Painel, Sessao, TipoSessao};
 pub use crate::tarefas::Tarefa;
 
@@ -65,6 +67,10 @@ pub enum Comando {
     ConsultarAjustes,
     /// Abre o Foco na bandeja quando o usuário entra no Windows. Nasce desligado.
     DefinirInicioComWindows { ligado: bool },
+    /// Nasce ligado. Ao religar, os dias em que ficou desligado não ganham resumo.
+    DefinirResumoNoObsidian { ligado: bool },
+    /// Acrescenta à nota de cada dia já terminado, e ainda sem resumo, uma seção com os números dele.
+    GravarResumos,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -84,6 +90,8 @@ pub enum Resposta {
     Resumo(Resumo),
     Sequencia(Sequencia),
     Ajustes(Ajustes),
+    /// Os dias que ganharam resumo agora, como em "2026-12-27".
+    ResumosGravados { dias: Vec<String> },
 }
 
 #[derive(Debug)]
@@ -100,6 +108,7 @@ pub enum Erro {
     PeriodoInvalido,
     Inicializacao(windows::core::Error),
     Arquivo(std::io::Error),
+    Obsidian { nota: PathBuf, erro: std::io::Error },
     Banco(rusqlite::Error),
 }
 
@@ -120,6 +129,9 @@ impl fmt::Display for Erro {
                 write!(f, "O Windows não deixou mudar a inicialização: {}", erro.message())
             }
             Erro::Arquivo(erro) => write!(f, "Erro ao acessar a pasta de dados: {erro}"),
+            Erro::Obsidian { nota, erro } => {
+                write!(f, "Não consegui gravar o resumo do dia em {}: {erro}", nota.display())
+            }
             Erro::Banco(erro) => write!(f, "Erro no banco de dados: {erro}"),
         }
     }
@@ -143,6 +155,8 @@ pub struct Foco {
     pub(crate) conn: Connection,
     /// Sem ela, a preferência só é guardada.
     pub(crate) inicializacao: Option<Inicializacao>,
+    /// A pasta do Obsidian. Sem ela, nenhum resumo é gravado.
+    pub(crate) cofre: Option<PathBuf>,
     relogio: Box<dyn Fn() -> i64>,
 }
 
@@ -151,7 +165,7 @@ impl Foco {
         if let Some(pasta) = caminho.parent() {
             std::fs::create_dir_all(pasta)?;
         }
-        Ok(Self { conn: db::abrir(caminho)?, inicializacao: None, relogio: Box::new(relogio_do_sistema) })
+        Ok(Self::novo(db::abrir(caminho)?, relogio_do_sistema))
     }
 
     pub fn em_memoria() -> Result<Self, Erro> {
@@ -160,11 +174,19 @@ impl Foco {
 
     /// O relógio devolve milissegundos desde a época Unix; serve para testar a passagem do tempo.
     pub fn em_memoria_com_relogio(relogio: impl Fn() -> i64 + 'static) -> Result<Self, Erro> {
-        Ok(Self { conn: db::em_memoria()?, inicializacao: None, relogio: Box::new(relogio) })
+        Ok(Self::novo(db::em_memoria()?, relogio))
+    }
+
+    fn novo(conn: Connection, relogio: impl Fn() -> i64 + 'static) -> Self {
+        Self { conn, inicializacao: None, cofre: None, relogio: Box::new(relogio) }
     }
 
     pub fn com_inicializacao(self, inicializacao: Inicializacao) -> Self {
         Self { inicializacao: Some(inicializacao), ..self }
+    }
+
+    pub fn com_cofre(self, cofre: impl Into<PathBuf>) -> Self {
+        Self { cofre: Some(cofre.into()), ..self }
     }
 
     /// Cada comando é uma transação: ou acontece inteiro, ou não muda nada.
@@ -215,6 +237,10 @@ impl Foco {
             Comando::DefinirInicioComWindows { ligado } => {
                 Resposta::Ajustes(self.definir_inicio_com_windows(ligado)?)
             }
+            Comando::DefinirResumoNoObsidian { ligado } => {
+                Resposta::Ajustes(self.definir_resumo_no_obsidian(ligado)?)
+            }
+            Comando::GravarResumos => Resposta::ResumosGravados { dias: self.gravar_resumos()? },
         };
         transacao.commit()?;
         Ok(resposta)

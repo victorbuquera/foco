@@ -99,6 +99,16 @@ impl Foco {
         Ok(consulta.query_row([de, ate], |linha| linha.get(0))?)
     }
 
+    /// O id e o título das principais, na ordem em que foram concluídas.
+    pub(crate) fn titulos_concluidos(&self, de: i64, ate: i64) -> Result<Vec<(String, String)>, Erro> {
+        let mut consulta = self.conn.prepare_cached(
+            "SELECT id, titulo FROM tarefas
+             WHERE pai_id IS NULL AND concluida_em >= ?1 AND concluida_em < ?2 ORDER BY concluida_em, rowid",
+        )?;
+        let tarefas = consulta.query_map([de, ate], |linha| Ok((linha.get(0)?, linha.get(1)?)))?;
+        Ok(tarefas.collect::<Result<_, _>>()?)
+    }
+
     pub(crate) fn reabrir_tarefa(&self, id: &str) -> Result<Tarefa, Erro> {
         let tarefa = self.buscar_tarefa(id)?;
         self.conn.execute(

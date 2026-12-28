@@ -1,0 +1,161 @@
+import { Tema, Icones } from "tema.slint";
+import { Timer, Fase, Tipo } from "estado.slint";
+import { Botao, BotaoIcone, BarraEnergia, Relogio, Cores, Opcao } from "componentes.slint";
+
+export global Escolha {
+    in-out property <Tipo> tipo: Tipo.pomodoro;
+    in-out property <int> minutos: 60;
+}
+
+export component SeletorSessao inherits Rectangle {
+    border-radius: 12px;
+    background: Tema.superficie;
+    height: 42px;
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 4px;
+        Opcao {
+            texto: "Pomodoro";
+            ativa: Escolha.tipo == Tipo.pomodoro;
+            clicada => { Escolha.tipo = Tipo.pomodoro; }
+        }
+        Rectangle {
+            horizontal-stretch: 1.4;
+            Opcao {
+                width: 100%;
+                texto: Escolha.tipo == Tipo.bloco ? "\{Escolha.minutos} min" : "Bloco";
+                ativa: Escolha.tipo == Tipo.bloco;
+                clicada => { Escolha.tipo = Tipo.bloco; }
+            }
+            if Escolha.tipo == Tipo.bloco: BotaoIcone {
+                x: 3px;
+                descricao: "Diminuir o bloco";
+                desenho: Icones.menos;
+                icone: 12px;
+                clicado => { Escolha.minutos = Math.max(15, Escolha.minutos - 15); }
+            }
+            if Escolha.tipo == Tipo.bloco: BotaoIcone {
+                x: parent.width - self.width - 3px;
+                descricao: "Aumentar o bloco";
+                desenho: Icones.mais;
+                icone: 12px;
+                clicado => { Escolha.minutos = Math.min(240, Escolha.minutos + 15); }
+            }
+        }
+        Opcao {
+            texto: "Cronômetro";
+            ativa: Escolha.tipo == Tipo.cronometro;
+            clicada => { Escolha.tipo = Tipo.cronometro; }
+        }
+    }
+}
+
+export component PainelTimer inherits Rectangle {
+    property <bool> ativo: Timer.estado.fase == Fase.rodando || Timer.estado.fase == Fase.pausada;
+    border-radius: 16px;
+    background: @linear-gradient(160deg, Cores.timer 0%, Cores.timer.transparentize(0.75) 100%);
+    height: corpo.preferred-height;
+
+    Rectangle {
+        x: 1.5px;
+        y: 1.5px;
+        width: parent.width - 3px;
+        height: parent.height - 3px;
+        border-radius: 14.5px;
+        background: Tema.fundo.mix(Cores.timer, 0.93);
+    }
+
+    corpo := VerticalLayout {
+        padding: 16px;
+        padding-top: 14px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                text: Timer.estado.fase == Fase.completa
+                    ? (Timer.estado.tipo == Tipo.descanso ? "Descanso terminado" : Timer.estado.tipo == Tipo.bloco ? "Bloco completo" : "Pomodoro completo")
+                    : Timer.estado.tipo == Tipo.descanso ? "Descanso" : Timer.estado.tarefa;
+                color: Tema.texto;
+                font-size: 15px;
+                font-weight: 600;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            if ativo: BotaoIcone {
+                descricao: "Entrar no modo foco";
+                desenho: Icones.encolher;
+                clicado => { Timer.entrar-no-modo-foco(); }
+            }
+            if Timer.estado.fase == Fase.completa: BotaoIcone {
+                descricao: "Fechar";
+                desenho: Icones.fechar;
+                clicado => { Timer.dispensar(); }
+            }
+        }
+
+        if ativo: Relogio {
+            height: 68px;
+            tamanho: 68px;
+            cor: Timer.estado.fase == Fase.pausada ? Tema.texto-suave : Tema.texto;
+        }
+
+        BarraEnergia { cor: Cores.timer; }
+
+        Rectangle { height: 2px; }
+
+        if ativo: HorizontalLayout {
+            spacing: 8px;
+            if Timer.estado.fase == Fase.rodando: Botao {
+                horizontal-stretch: 1;
+                texto: "Pausar";
+                desenho: Icones.pausa;
+                clicado => { Timer.pausar(); }
+            }
+            if Timer.estado.fase == Fase.pausada: Botao {
+                horizontal-stretch: 1;
+                texto: "Continuar";
+                desenho: Icones.play;
+                icone-cheio: true;
+                cor: Tema.foco;
+                cor-texto: Tema.fundo;
+                clicado => { Timer.retomar(); }
+            }
+            Botao {
+                horizontal-stretch: 1;
+                texto: "Encerrar";
+                desenho: Icones.parar;
+                icone-cheio: true;
+                clicado => { Timer.encerrar(); }
+            }
+            if Timer.estado.tarefa-id != "": Botao {
+                horizontal-stretch: 1;
+                texto: "Concluir";
+                desenho: Icones.certo;
+                cor: Tema.recompensa;
+                cor-texto: Tema.fundo;
+                clicado => { Timer.concluir-tarefa(); }
+            }
+        }
+        if Timer.estado.fase == Fase.completa: HorizontalLayout {
+            spacing: 8px;
+            if Timer.estado.tipo != Tipo.descanso: Botao {
+                horizontal-stretch: 1;
+                texto: "Descansar \{Timer.estado.descanso-min} min";
+                cor: Tema.descanso;
+                cor-texto: Tema.fundo;
+                clicado => { Timer.descansar(); }
+            }
+            if Timer.estado.pode-repetir: Botao {
+                horizontal-stretch: 1;
+                texto: Timer.estado.tipo == Tipo.descanso ? "Voltar ao foco" : "Focar de novo";
+                desenho: Icones.play;
+                icone-cheio: true;
+                cor: Tema.foco;
+                cor-texto: Tema.fundo;
+                clicado => { Timer.repetir(); }
+            }
+        }
+    }
+}

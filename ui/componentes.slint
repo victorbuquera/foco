@@ -1,0 +1,394 @@
+import { Tema, Icones } from "tema.slint";
+import { Timer, Fase, Tipo, Registro, Classe } from "estado.slint";
+
+export component Icone inherits Rectangle {
+    in property <string> desenho;
+    in property <color> cor: Tema.texto;
+    in property <length> tamanho: 16px;
+    in property <bool> cheio;
+    in property <length> traco: 1.8px;
+    width: root.tamanho;
+    height: root.tamanho;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.desenho;
+        stroke: root.cor;
+        stroke-width: root.traco;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        fill: root.cheio ? root.cor : transparent;
+    }
+}
+
+export component Clicavel inherits Rectangle {
+    in property <string> descricao;
+    in property <length> raio: 8px;
+    out property <bool> sobre: toque.has-hover;
+    out property <bool> pressionado: toque.pressed;
+    callback clicado();
+
+    border-radius: root.raio;
+    accessible-role: button;
+    accessible-label: root.descricao;
+    accessible-action-default => { root.clicado(); }
+
+    teclado := FocusScope {
+        focus-on-click: false;
+        key-pressed(evento) => {
+            if (evento.text == Key.Return || evento.text == Key.Space) {
+                root.clicado();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    toque := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicado(); }
+    }
+
+    @children
+
+    if teclado.has-focus: Rectangle {
+        border-radius: root.raio;
+        border-width: 2px;
+        border-color: Tema.texto;
+    }
+}
+
+export component BotaoIcone inherits Clicavel {
+    in property <string> desenho;
+    in property <color> cor: Tema.texto-suave;
+    in property <color> cor-sobre: Tema.texto;
+    in property <bool> cheio;
+    in property <length> icone: 16px;
+    in property <angle> giro;
+    width: 28px;
+    height: 28px;
+    background: root.pressionado ? Tema.borda : root.sobre ? Tema.superficie-alta : transparent;
+    animate background { duration: 120ms; }
+    Icone {
+        desenho: root.desenho;
+        cheio: root.cheio;
+        tamanho: root.icone;
+        cor: root.sobre ? root.cor-sobre : root.cor;
+        transform-rotation: root.giro;
+        animate transform-rotation { duration: 160ms; easing: ease-out; }
+    }
+}
+
+// Tem uma base mais escura que afunda ao apertar, como botão de jogo.
+export component Botao inherits Clicavel {
+    in property <string> texto;
+    in property <string> desenho;
+    in property <bool> icone-cheio;
+    in property <color> cor: Tema.superficie-alta;
+    in property <color> cor-texto: Tema.texto;
+    descricao: root.texto;
+    height: 40px;
+    min-width: conteudo.min-width;
+    horizontal-stretch: 0;
+    raio: 10px;
+    background: root.cor.darker(0.6);
+
+    Rectangle {
+        y: root.pressionado ? 3px : 0px;
+        height: parent.height - 3px;
+        border-radius: root.raio;
+        background: root.sobre ? root.cor.brighter(0.12) : root.cor;
+        animate y { duration: 60ms; }
+        animate background { duration: 120ms; }
+
+        conteudo := HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 8px;
+            alignment: center;
+            if root.desenho != "": VerticalLayout {
+                alignment: center;
+                Icone {
+                    desenho: root.desenho;
+                    cheio: root.icone-cheio;
+                    cor: root.cor-texto;
+                    tamanho: 14px;
+                    traco: 2.2px;
+                }
+            }
+            Text {
+                text: root.texto;
+                color: root.cor-texto;
+                font-family: Tema.fonte-titulo;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component Caixa inherits Rectangle {
+    in property <bool> marcada;
+    in property <string> titulo;
+    in property <length> tamanho: 20px;
+    callback alternada();
+    width: root.tamanho;
+    height: root.tamanho;
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: root.marcada;
+    accessible-label: root.titulo;
+    accessible-action-default => { root.alternada(); }
+
+    teclado := FocusScope {
+        focus-on-click: false;
+        key-pressed(evento) => {
+            if (evento.text == Key.Space || evento.text == Key.Return) {
+                root.alternada();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    Rectangle {
+        border-radius: root.tamanho * 0.3;
+        border-width: root.marcada ? 0px : 1.5px;
+        border-color: teclado.has-focus ? Tema.texto : toque.has-hover ? Tema.recompensa : #5a5a5a;
+        background: root.marcada ? Tema.recompensa : transparent;
+        animate background, border-color { duration: 120ms; }
+        Icone {
+            visible: root.marcada || toque.has-hover;
+            opacity: root.marcada ? 1 : 0.6;
+            desenho: Icones.certo;
+            tamanho: root.tamanho * 0.75;
+            traco: 2.4px;
+            cor: root.marcada ? Tema.fundo : Tema.recompensa;
+        }
+    }
+
+    toque := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.alternada(); }
+    }
+}
+
+export component CampoTexto inherits Rectangle {
+    in property <string> dica;
+    in property <length> tamanho-fonte: 14px;
+    in-out property <string> texto <=> entrada.text;
+    // Devolve true quando o texto foi aceito e o campo pode ser limpo.
+    callback enviado(string) -> bool;
+    public function enviar() {
+        if (root.enviado(entrada.text)) {
+            entrada.text = "";
+        }
+        entrada.focus();
+    }
+
+    height: 40px;
+    horizontal-stretch: 1;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: entrada.has-focus ? Tema.foco : Tema.borda;
+    background: Tema.superficie;
+    clip: true;
+    animate border-color { duration: 120ms; }
+
+    Text {
+        x: 12px;
+        width: parent.width - 24px;
+        visible: entrada.text == "" && entrada.preedit-text == "";
+        text: root.dica;
+        color: Tema.texto-suave;
+        font-size: root.tamanho-fonte;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    entrada := TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        height: 100%;
+        single-line: true;
+        vertical-alignment: center;
+        color: Tema.texto;
+        font-size: root.tamanho-fonte;
+        selection-background-color: Tema.foco;
+        selection-foreground-color: Tema.fundo;
+        accessible-label: root.dica;
+        accepted => { root.enviar(); }
+    }
+}
+
+export component Opcao inherits Rectangle {
+    in property <bool> ativa;
+    in property <string> texto;
+    callback clicada();
+    horizontal-stretch: 1;
+    height: 34px;
+    border-radius: 8px;
+    background: root.ativa ? Tema.superficie-alta : transparent;
+    animate background { duration: 120ms; }
+    accessible-role: button;
+    accessible-label: root.texto;
+    accessible-checked: root.ativa;
+    accessible-action-default => { root.clicada(); }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicada(); }
+    }
+    Text {
+        text: root.texto;
+        color: root.ativa ? Tema.texto : Tema.texto-suave;
+        font-family: Tema.fonte-titulo;
+        font-size: 14px;
+        font-weight: 600;
+    }
+}
+
+export component Interruptor inherits Rectangle {
+    in property <bool> ligado;
+    width: 46px;
+    height: 28px;
+    border-radius: 9px;
+    background: root.ligado ? Tema.foco : #3d3d3d;
+    animate background { duration: 160ms; }
+    Rectangle {
+        x: root.ligado ? parent.width - self.width - 4px : 4px;
+        width: 20px;
+        height: 20px;
+        border-radius: 6px;
+        background: root.ligado ? Tema.fundo : Tema.texto-suave;
+        animate x, background { duration: 160ms; easing: ease-out; }
+    }
+}
+
+export component Titulo inherits Text {
+    color: Tema.texto;
+    font-family: Tema.fonte-titulo;
+    font-size: 17px;
+    font-weight: 700;
+    vertical-alignment: center;
+}
+
+export component Marca inherits Rectangle {
+    in property <Classe> classe;
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    background: Registro.cor(root.classe);
+}
+
+export component Total inherits HorizontalLayout {
+    in property <Classe> classe;
+    in property <string> valor;
+    in property <string> rotulo;
+    alignment: start;
+    spacing: 8px;
+    VerticalLayout {
+        alignment: center;
+        Marca { classe: root.classe; }
+    }
+    Text {
+        text: root.valor;
+        color: Tema.texto;
+        font-size: 15px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+    Text {
+        text: root.rotulo;
+        color: Tema.texto-suave;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+}
+
+// A nota é a parte azul da barra.
+export component BarraDaNota inherits HorizontalLayout {
+    in property <float> foco;
+    height: 14px;
+    spacing: 3px;
+    for indice in 20: Rectangle {
+        horizontal-stretch: 1;
+        border-radius: 2px;
+        clip: true;
+        // Pintar um bloco cheio por cima do outro deixaria um fio da cor de baixo na borda.
+        background: root.foco * 20 >= indice + 1 ? Tema.foco : Tema.distracao;
+        Rectangle {
+            x: 0px;
+            width: parent.width * Math.clamp(root.foco * 20 - indice, 0, 1);
+            background: Tema.foco;
+        }
+    }
+}
+
+export component BarraEnergia inherits Rectangle {
+    in property <color> cor;
+    in property <length> altura: 14px;
+    height: root.altura;
+    accessible-role: progress-indicator;
+    accessible-label: "Tempo decorrido";
+    accessible-value-minimum: 0;
+    accessible-value-maximum: Timer.estado.segmentos;
+    accessible-value: Timer.estado.preenchidos;
+
+    HorizontalLayout {
+        spacing: Timer.estado.segmentos > 20 ? 2px : 3px;
+        for indice in Timer.estado.segmentos: Rectangle {
+            property <float> cheio: Math.clamp(Timer.estado.preenchidos - indice, 0, 1);
+            horizontal-stretch: 1;
+            border-radius: 2px;
+            background: Timer.estado.voltas > 0 ? root.cor.mix(Tema.fundo, 0.4) : Tema.superficie-alta;
+            clip: true;
+            Rectangle {
+                x: 0px;
+                width: parent.width * parent.cheio;
+                background: root.cor;
+                animate background { duration: 300ms; }
+            }
+        }
+    }
+}
+
+export component Relogio inherits HorizontalLayout {
+    in property <length> tamanho: 64px;
+    in property <color> cor: Tema.texto;
+    alignment: center;
+    accessible-role: text;
+    accessible-label: Timer.estado.minutos + ":" + Timer.estado.segundos;
+    Text {
+        text: Timer.estado.minutos;
+        color: root.cor;
+        font-family: Tema.fonte-titulo;
+        font-size: root.tamanho;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    Text {
+        text: ":";
+        color: root.cor;
+        opacity: Timer.estado.fase == Fase.pausada ? 0.4 : 1;
+        font-family: Tema.fonte-titulo;
+        font-size: root.tamanho;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    Text {
+        text: Timer.estado.segundos;
+        color: root.cor;
+        font-family: Tema.fonte-titulo;
+        font-size: root.tamanho;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+}
+
+export global Cores {
+    out property <color> timer: Timer.estado.fase == Fase.completa ? Tema.recompensa
+        : Timer.estado.fase == Fase.pausada ? Tema.texto-suave
+        : Timer.estado.tipo == Tipo.descanso ? Tema.descanso : Tema.foco;
+}

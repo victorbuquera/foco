@@ -1,0 +1,103 @@
+import { Tema } from "tema.slint";
+
+export enum Fase { ociosa, rodando, pausada, completa }
+export enum Tipo { pomodoro, bloco, cronometro, descanso }
+
+export enum Vista { hoje, registro, categorias, ajustes }
+export enum Classe { trabalho, distracao, neutro, ignorado }
+
+export struct ItemSubtarefa {
+    id: string,
+    titulo: string,
+    concluida: bool,
+}
+
+export struct ItemTarefa {
+    id: string,
+    titulo: string,
+    concluida: bool,
+    feitas: int,
+    subtarefas: [ItemSubtarefa],
+}
+
+export struct EstadoTimer {
+    fase: Fase,
+    tipo: Tipo,
+    tarefa-id: string,
+    tarefa: string,
+    minutos: string,
+    segundos: string,
+    segmentos: int,
+    // Em segmentos: 3.5 são três cheios e um pela metade.
+    preenchidos: float,
+    // Quantas vezes o cronômetro já encheu a barra inteira.
+    voltas: int,
+    descanso-min: int,
+    pode-repetir: bool,
+}
+
+export global Timer {
+    in property <EstadoTimer> estado;
+    callback pausar();
+    callback retomar();
+    callback encerrar();
+    callback concluir-tarefa();
+    callback descansar();
+    callback repetir();
+    callback dispensar();
+    callback entrar-no-modo-foco();
+    callback sair-do-modo-foco();
+}
+
+export struct ItemUso {
+    nome: string,
+    tempo: string,
+    classe: Classe,
+}
+
+export struct ParteDoDia {
+    linha: int,
+    // Em frações da hora: 0.5 é meia hora.
+    inicio: float,
+    largura: float,
+    classe: Classe,
+    detalhe: string,
+}
+
+export global Ajustes {
+    in property <bool> iniciar-com-windows;
+    callback abrir();
+    callback alternar-inicio();
+}
+
+export global Registro {
+    in property <bool> rastreando;
+    // Vazia enquanto não há trabalho nem distração para medir.
+    in property <string> nota;
+    in property <float> parte-de-foco;
+    in property <string> foco;
+    in property <string> distracao;
+    in property <string> neutro;
+    // Uma linha por hora.
+    in property <[string]> horas;
+    in property <[ParteDoDia]> partes;
+    in property <[ItemUso]> usos;
+    in property <[string]> categoria-aberta;
+
+    callback abrir();
+    callback alternar-rastreio();
+    callback abrir-categoria(Classe);
+    callback classificar(string, Classe) -> bool;
+    callback remover(string);
+
+    public pure function cor(classe: Classe) -> color {
+        classe == Classe.trabalho ? Tema.foco
+            : classe == Classe.distracao ? Tema.distracao
+            : classe == Classe.neutro ? Tema.neutro : Tema.borda
+    }
+    public pure function rotulo(classe: Classe) -> string {
+        classe == Classe.trabalho ? "Trabalho"
+            : classe == Classe.distracao ? "Distração"
+            : classe == Classe.neutro ? "Neutro" : "Nunca olhar"
+    }
+}

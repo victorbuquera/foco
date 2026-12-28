@@ -1,0 +1,897 @@
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::error::Error;
+use std::rc::Rc;
+use std::time::Duration;
+
+use foco::comandos::{
+    Categoria, Comando, Dia, Erro, Foco, Painel, Resposta, Sessao, Tarefa, TipoSessao, Trecho,
+};
+use foco::icone;
+use foco::janela::{Janela, Observador};
+use slint::{
+    CloseRequestResponse, ComponentHandle, DataTransfer, Global, Image, Model, ModelRc, PhysicalPosition,
+    PlatformError, SharedPixelBuffer, SharedString, TimerMode, VecModel,
+};
+use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+
+use crate::instancia::Instancia;
+use crate::lugar;
+use crate::painel::Quadro;
+
+slint::include_modules!();
+
+const ATUALIZACAO: Duration = Duration::from_millis(250);
+const ATUALIZACAO_DO_REGISTRO: Duration = Duration::from_secs(1);
+const ATUALIZACAO_DO_QUADRO: Duration = Duration::from_secs(5);
+/// Mais espaçada porque percorre o histórico inteiro.
+const ATUALIZACAO_DA_SEQUENCIA: Duration = Duration::from_secs(60);
+const MINUTO_MS: i64 = 60_000;
+const HORA_MS: i64 = 60 * MINUTO_MS;
+/// Um intervalo menor que isto não se vê numa linha de uma hora.
+const EMENDA_MS: i64 = 30_000;
+const SEGMENTOS_MAXIMO: i64 = 30;
+const CANTOS: u32 = 4;
+const LADO_DO_ICONE: u32 = 64;
+
+struct App {
+    foco: Foco,
+    instancia: Instancia,
+    observador: Observador,
+    principal: JanelaPrincipal,
+    flutuante: JanelaFlutuante,
+    /// O painel com os números de hoje e dos últimos dias.
+    quadro: Quadro,
+    dias_do_quadro: Cell<u32>,
+    bandeja: Bandeja,
+    /// Aberto junto com o Windows, sem janela.
+    na_bandeja: bool,
+    pendentes: Rc<VecModel<ItemTarefa>>,
+    concluidas: Rc<VecModel<ItemTarefa>>,
+    // Mantidos entre atualizações para a lista não ser recriada e o campo de subtarefa não perder o foco.
+    subtarefas: RefCell<HashMap<String, Rc<VecModel<ItemSubtarefa>>>>,
+    horas: Rc<VecModel<SharedString>>,
+    partes: Rc<VecModel<ParteDoDia>>,
+    usos: Rc<VecModel<ItemUso>>,
+    /// Categoria aberta no editor e os nomes dela.
+    categoria: Cell<Categoria>,
+    nomes: Rc<VecModel<SharedString>>,
+    /// Sessão vista em andamento; se ela terminar sozinha, a tela comemora.
+    acompanhada: RefCell<Option<String>>,
+    /// Última sessão de foco iniciada, para o botão de repetir.
+    repetir: RefCell<Option<Comando>>,
+    posicao_flutuante: Cell<Option<PhysicalPosition>>,
+    /// Cantos acesos no ícone que está na barra de tarefas.
+    cantos_acesos: Cell<Option<u32>>,
+    rastreando: Cell<Option<bool>>,
+}
+
+pub fn rodar(foco: Foco, instancia: Instancia, na_bandeja: bool) -> Result<(), Box<dyn Error>> {
+    let app = Rc::new(App {
+        foco,
+        instancia,
+        observador: Observador::novo(),
+        principal: JanelaPrincipal::new()?,
+        flutuante: JanelaFlutuante::new()?,
+        quadro: Quadro::novo()?,
+        dias_do_quadro: Cell::new(7),
+        bandeja: Bandeja::new()?,
+        na_bandeja,
+        pendentes: Rc::default(),
+        concluidas: Rc::default(),
+        subtarefas: RefCell::default(),
+        horas: Rc::default(),
+        partes: Rc::default(),
+        usos: Rc::default(),
+        categoria: Cell::new(Categoria::Trabalho),
+        nomes: Rc::default(),
+        acompanhada: RefCell::default(),
+        repetir: RefCell::default(),
+        posicao_flutuante: Cell::default(),
+        cantos_acesos: Cell::default(),
+        rastreando: Cell::default(),
+    });
+    app.ligar_tarefas();
+    app.ligar_registro();
+    app.ligar_ajustes();
+    app.ligar_quadro();
+    app.ligar_janelas();
+    ligar_timer(&app, &app.principal);
+    ligar_timer(&app, &app.flutuante);
+    app.atualizar_tarefas()?;
+    app.atualizar_painel()?;
+    app.atualizar_registro()?;
+
+    let _relogios = [
+        a_cada(&app, ATUALIZACAO, App::atualizar),
+        a_cada(&app, ATUALIZACAO_DO_REGISTRO, |app| {
+            let aberto = app.principal.get_vista() == Vista::Registro && app.principal.window().is_visible();
+            if aberto { Ok(app.atualizar_registro()?) } else { Ok(()) }
+        }),
+        a_cada(&app, ATUALIZACAO_DO_QUADRO, |app| Ok(app.atualizar_quadro()?)),
+        a_cada(&app, ATUALIZACAO_DA_SEQUENCIA, |app| Ok(app.atualizar_sequencia()?)),
+    ];
+
+    app.bandeja.show()?;
+    if !na_bandeja {
+        app.principal.show()?;
+    }
+    slint::run_event_loop()?;
+    app.bandeja.hide()?;
+
+    // Com o app fechado ninguém está focando: o tempo só volta a contar quando o usuário continuar.
+    match app.foco.executar(Comando::PausarSessao) {
+        Ok(_) | Err(Erro::SemSessao) => Ok(()),
+        Err(erro) => Err(erro.into()),
+    }
+}
+
+impl App {
+    fn ligar_tarefas(self: &Rc<Self>) {
+        let tarefas = self.principal.global::<Tarefas>();
+        tarefas.set_pendentes(self.pendentes.clone().into());
+        tarefas.set_concluidas(self.concluidas.clone().into());
+        self.principal.global::<Arrasto>().set_carga(DataTransfer::from(SharedString::from("tarefa")));
+
+        let app = Rc::downgrade(self);
+        tarefas.on_criar(move |titulo| {
+            app.upgrade().is_some_and(|app| app.fazer(Comando::CriarTarefa { titulo: titulo.into() }))
+        });
+        let app = Rc::downgrade(self);
+        tarefas.on_criar_subtarefa(move |tarefa_id, titulo| {
+            let comando = Comando::CriarSubtarefa { tarefa_id: tarefa_id.into(), titulo: titulo.into() };
+            app.upgrade().is_some_and(|app| app.fazer(comando))
+        });
+        let app = Rc::downgrade(self);
+        tarefas.on_alternar(move |id, concluir| {
+            let id = id.into();
+            let comando =
+                if concluir { Comando::ConcluirTarefa { id } } else { Comando::ReabrirTarefa { id } };
+            if let Some(app) = app.upgrade() {
+                app.fazer(comando);
+            }
+        });
+        let app = Rc::downgrade(self);
+        tarefas.on_mover(move |id, posicao| {
+            if let Some(app) = app.upgrade() {
+                app.fazer(Comando::MoverTarefa { id: id.into(), posicao: posicao.max(0) as usize });
+            }
+        });
+        let app = Rc::downgrade(self);
+        tarefas.on_excluir(move |id| {
+            if let Some(app) = app.upgrade() {
+                app.fazer(Comando::ExcluirTarefa { id: id.into() });
+            }
+        });
+        let app = Rc::downgrade(self);
+        tarefas.on_focar(move |id| {
+            if let Some(app) = app.upgrade() {
+                let escolha = app.principal.global::<Escolha>();
+                let tarefa_id = id.into();
+                app.focar(match escolha.get_tipo() {
+                    Tipo::Bloco => {
+                        Comando::IniciarBloco { tarefa_id, minutos: escolha.get_minutos().max(0) as u32 }
+                    }
+                    Tipo::Cronometro => Comando::IniciarCronometro { tarefa_id },
+                    _ => Comando::IniciarPomodoro { tarefa_id },
+                });
+            }
+        });
+    }
+
+    fn ligar_registro(self: &Rc<Self>) {
+        let registro = self.principal.global::<Registro>();
+        registro.set_horas(self.horas.clone().into());
+        registro.set_partes(self.partes.clone().into());
+        registro.set_usos(self.usos.clone().into());
+        registro.set_categoria_aberta(self.nomes.clone().into());
+
+        registro.on_abrir(ao_chamar(self, |app| {
+            let resultado = app.atualizar_registro();
+            app.mostrar_erro(resultado.err());
+        }));
+        registro.on_alternar_rastreio(ao_chamar(self, App::alternar_rastreio));
+        let app = Rc::downgrade(self);
+        registro.on_abrir_categoria(move |classe| {
+            if let Some(app) = app.upgrade() {
+                app.categoria.set(categoria(classe));
+                let resultado = app.atualizar_categorias();
+                app.mostrar_erro(resultado.err());
+            }
+        });
+        let app = Rc::downgrade(self);
+        registro.on_classificar(move |nome, classe| {
+            let comando = Comando::DefinirCategoria { nome: nome.into(), categoria: categoria(classe) };
+            app.upgrade().is_some_and(|app| app.fazer(comando))
+        });
+        let app = Rc::downgrade(self);
+        registro.on_remover(move |nome| {
+            if let Some(app) = app.upgrade() {
+                app.fazer(Comando::RemoverCategoria { nome: nome.into() });
+            }
+        });
+    }
+
+    fn ligar_ajustes(self: &Rc<Self>) {
+        let ajustes = self.principal.global::<Ajustes>();
+        ajustes.on_abrir(ao_chamar(self, |app| {
+            let resultado = app.atualizar_ajustes();
+            app.mostrar_erro(resultado.err());
+        }));
+        ajustes.on_alternar_inicio(ao_chamar(self, |app| {
+            let ligado = !app.principal.global::<Ajustes>().get_iniciar_com_windows();
+            app.fazer(Comando::DefinirInicioComWindows { ligado });
+        }));
+    }
+
+    fn ligar_quadro(self: &Rc<Self>) {
+        let dados = self.quadro.janela.global::<DadosDoPainel>();
+        dados.on_iniciar_rastreio(ao_chamar(self, |app| {
+            app.fazer(Comando::IniciarRastreio);
+        }));
+        let app = Rc::downgrade(self);
+        dados.on_escolher_periodo(move |dias| {
+            if let Some(app) = app.upgrade() {
+                app.dias_do_quadro.set(dias.max(1) as u32);
+                let resultado = app.atualizar_quadro();
+                app.mostrar_erro(resultado.err());
+            }
+        });
+
+        let abrir = |app: &App| {
+            let resultado = app.abrir_quadro();
+            app.mostrar_erro(resultado.err());
+        };
+        self.principal.on_abrir_painel(ao_chamar(self, abrir));
+        self.bandeja.on_abrir_painel(ao_chamar(self, abrir));
+    }
+
+    fn ligar_janelas(self: &Rc<Self>) {
+        let app = Rc::downgrade(self);
+        self.principal.window().on_close_requested(move || {
+            if let Some(app) = app.upgrade() {
+                app.sair_se_for_a_ultima(&[app.quadro.janela.window()]);
+            }
+            CloseRequestResponse::HideWindow
+        });
+        let app = Rc::downgrade(self);
+        self.quadro.janela.window().on_close_requested(move || {
+            if let Some(app) = app.upgrade() {
+                app.sair_se_for_a_ultima(&[app.principal.window(), app.flutuante.window()]);
+            }
+            CloseRequestResponse::HideWindow
+        });
+        let app = Rc::downgrade(self);
+        self.flutuante.window().on_close_requested(move || {
+            if let Some(app) = app.upgrade() {
+                let resultado = app.sair_do_modo_foco();
+                app.mostrar_erro(resultado.err());
+            }
+            CloseRequestResponse::KeepWindowShown
+        });
+
+        self.bandeja.on_abrir(ao_chamar(self, |app| {
+            let resultado = app.abrir();
+            app.mostrar_erro(resultado.err());
+        }));
+        self.bandeja.on_alternar_rastreio(ao_chamar(self, App::alternar_rastreio));
+        self.bandeja.on_sair(sair);
+    }
+
+    fn atualizar(&self) -> Result<(), Box<dyn Error>> {
+        if self.instancia.foi_chamada() {
+            self.abrir()?;
+        }
+        for Janela { programa, titulo, parado_ms } in self.observador.novas() {
+            self.foco.executar(Comando::RegistrarJanela { programa, titulo, parado_ms })?;
+        }
+        let janelas = [self.principal.window(), self.flutuante.window(), self.quadro.janela.window()];
+        if janelas.iter().any(|janela| janela.is_visible()) {
+            self.atualizar_painel()?;
+        }
+        Ok(())
+    }
+
+    /// Rastreando ou aberto junto com o Windows, o app continua na bandeja sem nenhuma janela.
+    fn sair_se_for_a_ultima(&self, outras: &[&slint::Window]) {
+        let continua = self.na_bandeja || self.rastreando.get() == Some(true);
+        if !continua && !outras.iter().any(|janela| janela.is_visible()) {
+            sair();
+        }
+    }
+
+    /// Executa o comando, atualiza a tela e mostra o erro, se houver. Devolve se deu certo.
+    fn fazer(&self, comando: Comando) -> bool {
+        let resultado = self.foco.executar(comando);
+        let sucesso = resultado.is_ok();
+        let resultado = resultado
+            .and_then(|_| self.atualizar_tarefas())
+            .and_then(|_| self.atualizar_painel())
+            .and_then(|_| self.atualizar_registro())
+            .and_then(|_| self.atualizar_categorias())
+            .and_then(|_| self.atualizar_ajustes())
+            .and_then(|_| self.atualizar_quadro())
+            .and_then(|_| self.atualizar_sequencia());
+        self.mostrar_erro(resultado.err());
+        sucesso
+    }
+
+    fn mostrar_erro(&self, erro: Option<impl ToString>) {
+        let erro = SharedString::from(erro.map(|erro| erro.to_string()).unwrap_or_default());
+        self.principal.set_erro(erro.clone());
+        self.quadro.janela.set_erro(erro);
+    }
+
+    /// Começar outra sessão encerra a que estiver aberta; o tempo já feito fica gravado.
+    fn focar(&self, comando: Comando) {
+        self.encerrar_aberta();
+        if self.fazer(comando.clone()) {
+            self.repetir.replace(Some(comando));
+        }
+    }
+
+    fn encerrar_aberta(&self) {
+        self.acompanhada.take();
+        match self.foco.executar(Comando::EncerrarSessao) {
+            Ok(_) | Err(Erro::SemSessao) => {}
+            Err(erro) => self.mostrar_erro(Some(erro)),
+        }
+    }
+
+    fn atualizar_tarefas(&self) -> Result<(), Erro> {
+        let Resposta::Tarefas(tarefas) = self.foco.executar(Comando::ListarTarefas)? else {
+            unreachable!("ListarTarefas sempre devolve Tarefas");
+        };
+        self.subtarefas.borrow_mut().retain(|id, _| tarefas.iter().any(|tarefa| tarefa.id == *id));
+        let (concluidas, pendentes): (Vec<_>, Vec<_>) =
+            tarefas.into_iter().partition(|tarefa| tarefa.concluida_em.is_some());
+        sincronizar(&self.pendentes, pendentes.into_iter().map(|t| self.item(t)).collect());
+        sincronizar(&self.concluidas, concluidas.into_iter().map(|t| self.item(t)).collect());
+        Ok(())
+    }
+
+    fn item(&self, tarefa: Tarefa) -> ItemTarefa {
+        let itens: Vec<_> = tarefa
+            .subtarefas
+            .into_iter()
+            .map(|sub| ItemSubtarefa {
+                id: sub.id.into(),
+                titulo: sub.titulo.into(),
+                concluida: sub.concluida_em.is_some(),
+            })
+            .collect();
+        let feitas = itens.iter().filter(|sub| sub.concluida).count() as i32;
+        let modelo = self.subtarefas.borrow_mut().entry(tarefa.id.clone()).or_default().clone();
+        sincronizar(&modelo, itens);
+        ItemTarefa {
+            id: tarefa.id.into(),
+            titulo: tarefa.titulo.into(),
+            concluida: tarefa.concluida_em.is_some(),
+            feitas,
+            subtarefas: ModelRc::from(modelo),
+        }
+    }
+
+    fn atualizar_painel(&self) -> Result<(), Erro> {
+        let Resposta::Painel(painel) = self.foco.executar(Comando::ConsultarPainel)? else {
+            unreachable!("ConsultarPainel sempre devolve Painel");
+        };
+        let estado = self.estado_do_timer(&painel);
+        self.principal.set_pomodoros_hoje(painel.pomodoros_hoje as i32);
+        self.principal.set_concluidas_hoje(painel.concluidas_hoje as i32);
+        self.principal.set_foco_hoje(duracao_curta(painel.foco_hoje_ms).into());
+        self.principal.global::<Tarefas>().set_em_foco(estado.tarefa_id.clone());
+        self.principal.global::<Timer>().set_estado(estado.clone());
+
+        self.atualizar_icone(cantos_acesos(&estado));
+
+        let ociosa = estado.fase == Fase::Ociosa;
+        self.flutuante.global::<Timer>().set_estado(estado);
+        if ociosa && self.flutuante.window().is_visible() {
+            let resultado = self.sair_do_modo_foco();
+            self.mostrar_erro(resultado.err());
+        }
+        Ok(())
+    }
+
+    /// Só troca o ícone quando muda, para ele não piscar na barra de tarefas.
+    fn atualizar_icone(&self, acesos: u32) {
+        if self.cantos_acesos.replace(Some(acesos)) == Some(acesos) {
+            return;
+        }
+        let imagem = imagem_do_icone(acesos);
+        self.principal.set_icone(imagem.clone());
+        self.quadro.janela.set_icone(imagem.clone());
+        self.flutuante.set_icone(imagem);
+    }
+
+    fn atualizar_registro(&self) -> Result<(), Erro> {
+        let Resposta::Dia(dia) = self.foco.executar(Comando::ConsultarDia)? else {
+            unreachable!("ConsultarDia sempre devolve Dia");
+        };
+        self.mostrar_rastreio(dia.rastreando);
+
+        let registro = self.principal.global::<Registro>();
+        registro.set_nota(dia.nota.map(|nota| nota.to_string()).unwrap_or_default().into());
+        registro.set_parte_de_foco(dia.nota.unwrap_or_default() as f32 / 100.0);
+        registro.set_foco(tempo_de_uso(dia.foco_ms).into());
+        registro.set_distracao(tempo_de_uso(dia.distracao_ms).into());
+        registro.set_neutro(tempo_de_uso(dia.neutro_ms).into());
+
+        let (horas, partes) = desenhar_dia(&dia);
+        sincronizar(&self.horas, horas);
+        sincronizar(&self.partes, partes);
+        let usos = dia.usos.into_iter().map(|uso| ItemUso {
+            nome: uso.nome.into(),
+            tempo: tempo_de_uso(uso.total_ms).into(),
+            classe: classe(uso.categoria),
+        });
+        sincronizar(&self.usos, usos.collect());
+        Ok(())
+    }
+
+    fn atualizar_categorias(&self) -> Result<(), Erro> {
+        let Resposta::Categorias(regras) = self.foco.executar(Comando::ListarCategorias)? else {
+            unreachable!("ListarCategorias sempre devolve Categorias");
+        };
+        let nomes = regras.into_iter().filter(|r| r.categoria == self.categoria.get()).map(|r| r.nome.into());
+        sincronizar(&self.nomes, nomes.collect());
+        Ok(())
+    }
+
+    fn atualizar_ajustes(&self) -> Result<(), Erro> {
+        let Resposta::Ajustes(ajustes) = self.foco.executar(Comando::ConsultarAjustes)? else {
+            unreachable!("ConsultarAjustes sempre devolve Ajustes");
+        };
+        self.principal.global::<Ajustes>().set_iniciar_com_windows(ajustes.iniciar_com_windows);
+        Ok(())
+    }
+
+    fn quadro_a_vista(&self) -> bool {
+        let janela = self.quadro.janela.window();
+        janela.is_visible() && !janela.is_minimized()
+    }
+
+    fn atualizar_quadro(&self) -> Result<(), Erro> {
+        if !self.quadro_a_vista() {
+            return Ok(());
+        }
+        let comando = Comando::ConsultarResumo { dias: self.dias_do_quadro.get() };
+        let Resposta::Resumo(resumo) = self.foco.executar(comando)? else {
+            unreachable!("ConsultarResumo sempre devolve Resumo");
+        };
+        self.quadro.mostrar(&resumo);
+        Ok(())
+    }
+
+    fn atualizar_sequencia(&self) -> Result<(), Erro> {
+        if !self.quadro_a_vista() {
+            return Ok(());
+        }
+        let Resposta::Sequencia(sequencia) = self.foco.executar(Comando::ConsultarSequencia)? else {
+            unreachable!("ConsultarSequencia sempre devolve Sequencia");
+        };
+        self.quadro.mostrar_sequencia(&sequencia);
+        Ok(())
+    }
+
+    fn alternar_rastreio(&self) {
+        let ligado = self.rastreando.get() == Some(true);
+        self.fazer(if ligado { Comando::PausarRastreio } else { Comando::IniciarRastreio });
+    }
+
+    /// Na bandeja, o ícone aceso quer dizer que o Foco está olhando.
+    fn mostrar_rastreio(&self, ativo: bool) {
+        if self.rastreando.replace(Some(ativo)) == Some(ativo) {
+            return;
+        }
+        self.observador.ligar(ativo);
+        self.principal.global::<Registro>().set_rastreando(ativo);
+        self.quadro.janela.global::<DadosDoPainel>().set_rastreando(ativo);
+        self.bandeja.set_rastreando(ativo);
+        self.bandeja.set_icone(imagem_do_icone(if ativo { CANTOS } else { 0 }));
+    }
+
+    fn estado_do_timer(&self, painel: &Painel) -> EstadoTimer {
+        let mut acompanhada = self.acompanhada.borrow_mut();
+        let (sessao, fase) = if let Some(atual) = &painel.atual {
+            *acompanhada = Some(atual.id.clone());
+            (atual, if atual.pausada { Fase::Pausada } else { Fase::Rodando })
+        } else if let Some(ultima) = &painel.ultima
+            && ultima.completa
+            && acompanhada.as_ref() == Some(&ultima.id)
+        {
+            (ultima, Fase::Completa)
+        } else {
+            *acompanhada = None;
+            return EstadoTimer::default();
+        };
+
+        let medida = medir(sessao);
+        let em_foco = fase != Fase::Completa;
+        EstadoTimer {
+            fase,
+            tipo: match sessao.tipo {
+                TipoSessao::Pomodoro => Tipo::Pomodoro,
+                TipoSessao::Bloco => Tipo::Bloco,
+                TipoSessao::Cronometro => Tipo::Cronometro,
+                TipoSessao::Descanso => Tipo::Descanso,
+                TipoSessao::Automatica => unreachable!("o painel não traz sessões automáticas"),
+            },
+            tarefa_id: texto(sessao, |s| s.tarefa_id.as_ref().filter(|_| em_foco)),
+            tarefa: texto(sessao, |s| s.tarefa_titulo.as_ref()),
+            minutos: medida.minutos.into(),
+            segundos: format!("{:02}", medida.segundos % 60).into(),
+            segmentos: medida.segmentos as i32,
+            preenchidos: medida.preenchidos,
+            voltas: medida.voltas as i32,
+            descanso_min: painel.descanso_sugerido_min as i32,
+            pode_repetir: self.repetir.borrow().is_some(),
+        }
+    }
+
+    /// Mostra a janela, esteja ela fechada, minimizada, atrás de outra ou no modo foco.
+    fn abrir(&self) -> Result<(), PlatformError> {
+        if self.flutuante.window().is_visible() {
+            self.sair_do_modo_foco()?;
+        }
+        mostrar_na_frente(&self.principal)
+    }
+
+    fn abrir_quadro(&self) -> Result<(), Box<dyn Error>> {
+        self.quadro.posicionar(self.principal.window());
+        mostrar_na_frente(&self.quadro.janela)?;
+        self.atualizar_quadro()?;
+        Ok(self.atualizar_sequencia()?)
+    }
+
+    fn entrar_no_modo_foco(&self) -> Result<(), PlatformError> {
+        if let Some(posicao) = self.posicao_flutuante.get().or_else(|| posicao_na_tela(&self.principal)) {
+            self.flutuante.window().set_position(posicao);
+        }
+        self.flutuante.show()?;
+        self.principal.hide()
+    }
+
+    fn sair_do_modo_foco(&self) -> Result<(), PlatformError> {
+        if let Some(posicao) = posicao_na_tela(&self.flutuante) {
+            self.posicao_flutuante.set(Some(posicao));
+        }
+        self.principal.show()?;
+        self.flutuante.hide()
+    }
+}
+
+/// O Windows leva as janelas minimizadas para fora da tela; essa posição não serve para reabrir.
+fn posicao_na_tela(janela: &impl ComponentHandle) -> Option<PhysicalPosition> {
+    let janela = janela.window();
+    (!janela.is_minimized()).then(|| janela.position())
+}
+
+fn mostrar_na_frente(janela: &impl ComponentHandle) -> Result<(), PlatformError> {
+    janela.show()?;
+    let janela = janela.window();
+    janela.set_minimized(false);
+    if let Some(janela) = lugar::identificador(janela) {
+        // Se o Windows negar, o botão da barra de tarefas pisca.
+        let _ = unsafe { SetForegroundWindow(janela) };
+    }
+    Ok(())
+}
+
+fn sair() {
+    // Só falha quando o laço de eventos já terminou.
+    let _ = slint::quit_event_loop();
+}
+
+fn a_cada(app: &Rc<App>, intervalo: Duration, acao: fn(&App) -> Result<(), Box<dyn Error>>) -> slint::Timer {
+    let relogio = slint::Timer::default();
+    relogio.start(TimerMode::Repeated, intervalo, ao_chamar(app, move |app| {
+        if let Err(erro) = acao(app) {
+            app.mostrar_erro(Some(erro));
+        }
+    }));
+    relogio
+}
+
+fn ao_chamar(app: &Rc<App>, acao: impl Fn(&App) + 'static) -> impl Fn() + 'static {
+    let app = Rc::downgrade(app);
+    move || {
+        if let Some(app) = app.upgrade() {
+            acao(&app);
+        }
+    }
+}
+
+fn ligar_timer<'a, J>(app: &Rc<App>, janela: &'a J)
+where
+    J: ComponentHandle,
+    Timer<'a>: Global<'a, J>,
+{
+    let timer = janela.global::<Timer>();
+    timer.on_pausar(ao_chamar(app, |app| {
+        app.fazer(Comando::PausarSessao);
+    }));
+    timer.on_retomar(ao_chamar(app, |app| {
+        app.fazer(Comando::RetomarSessao);
+    }));
+    timer.on_encerrar(ao_chamar(app, |app| {
+        app.acompanhada.take();
+        app.fazer(Comando::EncerrarSessao);
+    }));
+    timer.on_concluir_tarefa(ao_chamar(app, |app| {
+        let id = app.principal.global::<Tarefas>().get_em_foco().into();
+        app.fazer(Comando::ConcluirTarefa { id });
+    }));
+    timer.on_descansar(ao_chamar(app, |app| {
+        app.encerrar_aberta();
+        app.fazer(Comando::IniciarDescanso);
+    }));
+    timer.on_repetir(ao_chamar(app, |app| {
+        let comando = app.repetir.borrow().clone();
+        if let Some(comando) = comando {
+            app.focar(comando);
+        }
+    }));
+    timer.on_dispensar(ao_chamar(app, |app| {
+        app.acompanhada.take();
+        let resultado = app.atualizar_painel();
+        app.mostrar_erro(resultado.err());
+    }));
+    timer.on_entrar_no_modo_foco(ao_chamar(app, |app| {
+        let resultado = app.entrar_no_modo_foco();
+        app.mostrar_erro(resultado.err());
+    }));
+    timer.on_sair_do_modo_foco(ao_chamar(app, |app| {
+        let resultado = app.sair_do_modo_foco();
+        app.mostrar_erro(resultado.err());
+    }));
+}
+
+/// Um canto a cada quarto da barra de energia; fora de uma sessão de foco, o ícone normal.
+fn cantos_acesos(estado: &EstadoTimer) -> u32 {
+    let em_foco = matches!(estado.fase, Fase::Rodando | Fase::Pausada) && estado.tipo != Tipo::Descanso;
+    if !em_foco {
+        return CANTOS;
+    }
+    // O último canto só acende quando a sessão termina.
+    let quartos = estado.preenchidos / estado.segmentos as f32 * CANTOS as f32;
+    (quartos as u32).min(CANTOS - 1)
+}
+
+struct Medida {
+    minutos: String,
+    segundos: i64,
+    segmentos: i64,
+    preenchidos: f32,
+    voltas: i64,
+}
+
+fn medir(sessao: &Sessao) -> Medida {
+    if let (Some(planejada_ms), Some(restante_ms)) = (sessao.planejada_ms, sessao.restante_ms) {
+        let segundos = (restante_ms + 999) / 1000;
+        let segmentos = (planejada_ms / MINUTO_MS).clamp(1, SEGMENTOS_MAXIMO);
+        let progresso = (sessao.decorrido_ms as f64 / planejada_ms as f64).min(1.0);
+        return Medida {
+            minutos: format!("{:02}", segundos / 60),
+            segundos,
+            segmentos,
+            preenchidos: progresso as f32 * segmentos as f32,
+            voltas: 0,
+        };
+    }
+    // Sem fim para medir: um segmento por minuto, e cada barra cheia vira o fundo da próxima.
+    let volta_ms = SEGMENTOS_MAXIMO * MINUTO_MS;
+    let segundos = sessao.decorrido_ms / 1000;
+    let minutos = segundos / 60;
+    Medida {
+        minutos: if minutos < 60 {
+            format!("{minutos:02}")
+        } else {
+            format!("{}:{:02}", minutos / 60, minutos % 60)
+        },
+        segundos,
+        segmentos: SEGMENTOS_MAXIMO,
+        preenchidos: (sessao.decorrido_ms % volta_ms) as f32 / MINUTO_MS as f32,
+        voltas: sessao.decorrido_ms / volta_ms,
+    }
+}
+
+fn texto(sessao: &Sessao, campo: impl Fn(&Sessao) -> Option<&String>) -> SharedString {
+    campo(sessao).map(SharedString::from).unwrap_or_default()
+}
+
+pub(crate) fn duracao_curta(ms: i64) -> String {
+    let minutos = ms / 60_000;
+    match (minutos / 60, minutos % 60) {
+        (0, minutos) => format!("{minutos}min"),
+        (horas, 0) => format!("{horas}h"),
+        (horas, minutos) => format!("{horas}h{minutos:02}"),
+    }
+}
+
+pub(crate) fn tempo_de_uso(ms: i64) -> String {
+    if (1..MINUTO_MS).contains(&ms) { "menos de 1min".into() } else { duracao_curta(ms) }
+}
+
+pub(crate) fn classe(categoria: Categoria) -> Classe {
+    match categoria {
+        Categoria::Trabalho => Classe::Trabalho,
+        Categoria::Distracao => Classe::Distracao,
+        Categoria::Neutro => Classe::Neutro,
+        Categoria::Ignorado => Classe::Ignorado,
+    }
+}
+
+fn categoria(classe: Classe) -> Categoria {
+    match classe {
+        Classe::Trabalho => Categoria::Trabalho,
+        Classe::Distracao => Categoria::Distracao,
+        Classe::Neutro => Categoria::Neutro,
+        Classe::Ignorado => Categoria::Ignorado,
+    }
+}
+
+fn imagem_do_icone(acesos: u32) -> Image {
+    let pixels = icone::desenhar(LADO_DO_ICONE, acesos);
+    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(&pixels, LADO_DO_ICONE, LADO_DO_ICONE))
+}
+
+/// Uma linha por hora, da primeira à última com algum uso, e as partes coloridas de cada uma.
+fn desenhar_dia(dia: &Dia) -> (Vec<SharedString>, Vec<ParteDoDia>) {
+    let (Some(primeiro), Some(ultimo)) = (dia.trechos.first(), dia.trechos.last()) else {
+        return Default::default();
+    };
+    let primeira = (primeiro.iniciado_em - dia.inicio) / HORA_MS;
+    // O que termina às 10:00 em ponto não chega a ocupar a linha das 10h.
+    let ultima = (ultimo.encerrado_em - dia.inicio - 1) / HORA_MS;
+    let horas = (primeira..=ultima).map(|hora| format!("{hora}h").into()).collect();
+
+    let juntos = |a: &Trecho, b: &Trecho| {
+        a.categoria == b.categoria && b.iniciado_em - a.encerrado_em <= EMENDA_MS
+    };
+    let mut partes = vec![];
+    for grupo in dia.trechos.chunk_by(juntos) {
+        let inicio = grupo[0].iniciado_em - dia.inicio;
+        let fim = grupo[grupo.len() - 1].encerrado_em - dia.inicio;
+        let detalhe = format!("{} a {}, {}", horario(inicio), horario(fim), resumir(grupo));
+        for hora in inicio / HORA_MS..=(fim - 1) / HORA_MS {
+            let na_hora = |instante: i64| (instante - hora * HORA_MS).clamp(0, HORA_MS);
+            let (de, ate) = (na_hora(inicio), na_hora(fim));
+            partes.push(ParteDoDia {
+                linha: (hora - primeira) as i32,
+                inicio: de as f32 / HORA_MS as f32,
+                largura: (ate - de) as f32 / HORA_MS as f32,
+                classe: classe(grupo[0].categoria),
+                detalhe: detalhe.as_str().into(),
+            });
+        }
+    }
+    (horas, partes)
+}
+
+pub(crate) fn horario(desde_a_meia_noite_ms: i64) -> String {
+    let minutos = desde_a_meia_noite_ms / MINUTO_MS;
+    format!("{}:{:02}", minutos / 60, minutos % 60)
+}
+
+/// O nome que mais tempo ficou na frente e quantos outros apareceram junto.
+fn resumir(trechos: &[Trecho]) -> String {
+    let mut totais: HashMap<&str, i64> = HashMap::new();
+    for trecho in trechos {
+        *totais.entry(&trecho.nome).or_default() += trecho.encerrado_em - trecho.iniciado_em;
+    }
+    let maior = totais.iter().max_by_key(|(nome, total)| (**total, **nome)).map_or("", |(nome, _)| nome);
+    match totais.len() - 1 {
+        0 => maior.into(),
+        outros => format!("{maior} e mais {outros}"),
+    }
+}
+
+/// Muda só as linhas diferentes, para o Slint reaproveitar os elementos da tela.
+pub(crate) fn sincronizar<T: Clone + PartialEq + 'static>(modelo: &VecModel<T>, novos: Vec<T>) {
+    while modelo.row_count() > novos.len() {
+        modelo.remove(modelo.row_count() - 1);
+    }
+    for (indice, novo) in novos.into_iter().enumerate() {
+        match modelo.row_data(indice) {
+            Some(atual) if atual == novo => {}
+            Some(_) => modelo.set_row_data(indice, novo),
+            None => modelo.push(novo),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cantos(fase: Fase, tipo: Tipo, preenchidos: f32) -> u32 {
+        cantos_acesos(&EstadoTimer { fase, tipo, preenchidos, segmentos: 20, ..Default::default() })
+    }
+
+    #[test]
+    fn um_canto_acende_a_cada_quarto_da_sessao() {
+        for (preenchidos, esperado) in [(0.0, 0), (4.9, 0), (5.0, 1), (10.0, 2), (15.0, 3), (20.0, 3)] {
+            assert_eq!(cantos(Fase::Rodando, Tipo::Pomodoro, preenchidos), esperado);
+            assert_eq!(cantos(Fase::Pausada, Tipo::Cronometro, preenchidos), esperado);
+        }
+        assert_eq!(cantos(Fase::Completa, Tipo::Bloco, 20.0), 4);
+    }
+
+    #[test]
+    fn fora_do_foco_o_icone_fica_aceso() {
+        assert_eq!(cantos_acesos(&EstadoTimer::default()), 4);
+        assert_eq!(cantos(Fase::Rodando, Tipo::Descanso, 1.0), 4);
+    }
+
+    /// Trechos em minutos desde a meia-noite.
+    fn dia(trechos: &[(&str, Categoria, i64, i64)]) -> Dia {
+        let inicio = 1_781_492_400_000;
+        let trecho = |&(nome, categoria, de, ate): &(&str, _, i64, i64)| Trecho {
+            nome: nome.into(),
+            categoria,
+            iniciado_em: inicio + de * MINUTO_MS,
+            encerrado_em: inicio + ate * MINUTO_MS,
+        };
+        Dia {
+            inicio,
+            rastreando: true,
+            nota: None,
+            foco_ms: 0,
+            distracao_ms: 0,
+            neutro_ms: 0,
+            trechos: trechos.iter().map(trecho).collect(),
+            usos: vec![],
+        }
+    }
+
+    fn parte(linha: i32, de: f32, minutos: f32, classe: Classe, detalhe: &str) -> ParteDoDia {
+        ParteDoDia { linha, inicio: de / 60.0, largura: minutos / 60.0, classe, detalhe: detalhe.into() }
+    }
+
+    #[test]
+    fn dia_tem_uma_linha_por_hora_inclusive_as_vazias() {
+        let (horas, partes) = desenhar_dia(&dia(&[
+            ("Photoshop", Categoria::Trabalho, 9 * 60 + 50, 10 * 60 + 10),
+            ("YouTube", Categoria::Distracao, 12 * 60, 12 * 60 + 6),
+        ]));
+        assert_eq!(horas, ["9h", "10h", "11h", "12h"]);
+        assert_eq!(
+            partes,
+            [
+                parte(0, 50.0, 10.0, Classe::Trabalho, "9:50 a 10:10, Photoshop"),
+                parte(1, 0.0, 10.0, Classe::Trabalho, "9:50 a 10:10, Photoshop"),
+                parte(3, 0.0, 6.0, Classe::Distracao, "12:00 a 12:06, YouTube"),
+            ]
+        );
+    }
+
+    #[test]
+    fn apps_seguidos_da_mesma_categoria_viram_uma_parte_so() {
+        let (_, partes) = desenhar_dia(&dia(&[
+            ("Photoshop", Categoria::Trabalho, 540, 550),
+            ("Lightroom", Categoria::Trabalho, 550, 575),
+            ("Photoshop", Categoria::Trabalho, 575, 580),
+            ("Bridge", Categoria::Trabalho, 590, 595),
+        ]));
+        assert_eq!(
+            partes,
+            [
+                parte(0, 0.0, 40.0, Classe::Trabalho, "9:00 a 9:40, Lightroom e mais 1"),
+                parte(0, 50.0, 5.0, Classe::Trabalho, "9:50 a 9:55, Bridge"),
+            ]
+        );
+    }
+
+    #[test]
+    fn dia_sem_registro_nao_desenha_nada() {
+        assert_eq!(desenhar_dia(&dia(&[])), (vec![], vec![]));
+    }
+
+    #[test]
+    fn uso_curto_nao_aparece_como_zero() {
+        assert_eq!(tempo_de_uso(59_000), "menos de 1min");
+        assert_eq!(tempo_de_uso(125_000), "2min");
+    }
+}

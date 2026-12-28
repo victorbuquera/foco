@@ -1,0 +1,286 @@
+import { Tema, Icones } from "tema.slint";
+import { ItemTarefa, ItemSubtarefa } from "estado.slint";
+import { Icone, BotaoIcone, Caixa, CampoTexto } from "componentes.slint";
+
+export global Tarefas {
+    in property <[ItemTarefa]> pendentes;
+    in property <[ItemTarefa]> concluidas;
+    in property <string> em-foco;
+    in-out property <string> aberta;
+
+    callback criar(string) -> bool;
+    callback criar-subtarefa(string, string) -> bool;
+    callback alternar(string, bool);
+    callback mover(string, int);
+    callback excluir(string);
+    callback focar(string);
+}
+
+export global Arrasto {
+    // O Slint só inicia o arrasto com uma carga, e ela só pode ser criada no Rust.
+    in property <data-transfer> carga;
+    in-out property <string> id;
+    in-out property <string> pai;
+    in-out property <int> indice;
+}
+
+component Alca inherits Rectangle {
+    in property <string> id;
+    in property <string> pai;
+    in property <int> indice;
+    width: 16px;
+    Icone {
+        desenho: Icones.alca;
+        traco: 2.4px;
+        cor: toque.has-hover ? Tema.texto : #5a5a5a;
+    }
+    DragArea {
+        data: Arrasto.carga;
+        allow-move: true;
+        drag-finished(acao) => { Arrasto.id = ""; }
+        toque := TouchArea {
+            mouse-cursor: grab;
+            pointer-event(evento) => {
+                if (evento.kind == PointerEventKind.down) {
+                    Arrasto.id = root.id;
+                    Arrasto.pai = root.pai;
+                    Arrasto.indice = root.indice;
+                } else if (evento.kind == PointerEventKind.up) {
+                    Arrasto.id = "";
+                }
+            }
+        }
+    }
+}
+
+component Alvo inherits Rectangle {
+    in property <string> pai;
+    in property <int> indice;
+    in property <bool> aceita: true;
+    property <bool> depois;
+
+    solta := DropArea {
+        enabled: root.aceita;
+        can-drop(evento) => {
+            if (Arrasto.id == "" || Arrasto.pai != root.pai) {
+                return DragAction.none;
+            }
+            root.depois = evento.position.y > root.height / 2;
+            DragAction.move
+        }
+        dropped(evento) => {
+            soltar-no-vao(root.depois ? root.indice + 1 : root.indice);
+            DragAction.move
+        }
+    }
+    function soltar-no-vao(vao: int) {
+        Tarefas.mover(Arrasto.id, Arrasto.indice < vao ? vao - 1 : vao);
+    }
+
+    @children
+
+    if solta.has-drag: Rectangle {
+        x: 0px;
+        y: root.depois ? parent.height - 1px : -2px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Tema.foco;
+    }
+}
+
+component LinhaSubtarefa inherits Alvo {
+    in property <ItemSubtarefa> sub;
+    in property <bool> tarefa-concluida;
+    height: 32px;
+    aceita: !sub.concluida;
+    opacity: Arrasto.id == sub.id ? 0.4 : 1;
+
+    HorizontalLayout {
+        spacing: 8px;
+        if !sub.concluida: Alca { id: sub.id; pai: root.pai; indice: root.indice; }
+        if sub.concluida: Rectangle { width: 16px; }
+        VerticalLayout {
+            alignment: center;
+            Caixa {
+                tamanho: 16px;
+                titulo: sub.titulo;
+                marcada: sub.concluida;
+                alternada => { Tarefas.alternar(sub.id, !sub.concluida); }
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: sub.titulo;
+            color: sub.concluida ? Tema.texto-suave : Tarefas.em-foco == sub.id ? Tema.foco : Tema.texto;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if !sub.concluida: VerticalLayout {
+            alignment: center;
+            BotaoIcone {
+                descricao: "Focar em " + sub.titulo;
+                desenho: Icones.play;
+                cheio: true;
+                icone: 11px;
+                cor-sobre: Tema.foco;
+                clicado => { Tarefas.focar(sub.id); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            BotaoIcone {
+                descricao: "Excluir " + sub.titulo;
+                desenho: Icones.fechar;
+                icone: 13px;
+                cor: #5a5a5a;
+                cor-sobre: Tema.perigo;
+                clicado => { Tarefas.excluir(sub.id); }
+            }
+        }
+    }
+}
+
+export component CartaoTarefa inherits Alvo {
+    in property <ItemTarefa> tarefa;
+    in property <int> total;
+    property <bool> aberta: Tarefas.aberta == tarefa.id;
+    property <bool> em-foco: Tarefas.em-foco == tarefa.id;
+
+    aceita: !tarefa.concluida;
+    opacity: Arrasto.id == tarefa.id ? 0.4 : 1;
+    height: coluna.preferred-height;
+
+    Rectangle {
+        border-radius: 12px;
+        background: tarefa.concluida ? transparent : Tema.superficie;
+        border-width: 1px;
+        border-color: em-foco ? Tema.foco : tarefa.concluida ? transparent : Tema.borda;
+        animate border-color { duration: 160ms; }
+    }
+
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "Mover para cima";
+                enabled: !tarefa.concluida && root.indice > 0;
+                activated => { Tarefas.mover(tarefa.id, root.indice - 1); }
+            }
+            MenuItem {
+                title: "Mover para baixo";
+                enabled: !tarefa.concluida && root.indice < root.total - 1;
+                activated => { Tarefas.mover(tarefa.id, root.indice + 1); }
+            }
+            MenuItem {
+                title: "Excluir tarefa";
+                activated => { Tarefas.excluir(tarefa.id); }
+            }
+        }
+
+        coluna := VerticalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+
+            HorizontalLayout {
+                height: tarefa.concluida ? 40px : 52px;
+                spacing: 8px;
+                if !tarefa.concluida: Alca { id: tarefa.id; pai: root.pai; indice: root.indice; }
+                if tarefa.concluida: Rectangle { width: 16px; }
+                VerticalLayout {
+                    alignment: center;
+                    Caixa {
+                        titulo: tarefa.titulo;
+                        marcada: tarefa.concluida;
+                        alternada => { Tarefas.alternar(tarefa.id, !tarefa.concluida); }
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 40px;
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { Tarefas.aberta = root.aberta ? "" : tarefa.id; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: tarefa.titulo;
+                            color: tarefa.concluida ? Tema.texto-suave : Tema.texto;
+                            font-size: 14px;
+                            font-weight: tarefa.concluida ? 400 : 600;
+                            overflow: elide;
+                        }
+                        if tarefa.subtarefas.length > 0 && !tarefa.concluida: Text {
+                            text: "\{tarefa.feitas} de \{tarefa.subtarefas.length} subtarefas";
+                            color: tarefa.feitas == tarefa.subtarefas.length ? Tema.recompensa : Tema.texto-suave;
+                            font-size: 12px;
+                        }
+                    }
+                }
+                if !tarefa.concluida: VerticalLayout {
+                    alignment: center;
+                    BotaoIcone {
+                        descricao: "Focar em " + tarefa.titulo;
+                        desenho: Icones.play;
+                        cheio: true;
+                        icone: 14px;
+                        cor: em-foco ? Tema.foco : Tema.texto-suave;
+                        cor-sobre: Tema.foco;
+                        clicado => { Tarefas.focar(tarefa.id); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    BotaoIcone {
+                        descricao: root.aberta ? "Recolher" : "Ver subtarefas";
+                        desenho: Icones.abrir;
+                        giro: root.aberta ? 180deg : 0deg;
+                        clicado => { Tarefas.aberta = root.aberta ? "" : tarefa.id; }
+                    }
+                }
+            }
+
+            if root.aberta: VerticalLayout {
+                padding-left: 20px;
+                padding-bottom: 10px;
+                for sub[i] in tarefa.subtarefas: LinhaSubtarefa {
+                    sub: sub;
+                    pai: tarefa.id;
+                    indice: i;
+                }
+                HorizontalLayout {
+                    padding-top: 6px;
+                    spacing: 6px;
+                    CampoTexto {
+                        height: 32px;
+                        tamanho-fonte: 13px;
+                        background: Tema.fundo;
+                        dica: "Nova subtarefa";
+                        enviado(texto) => { Tarefas.criar-subtarefa(tarefa.id, texto) }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        lixeira := Rectangle {
+                            width: rotulo.preferred-width + 16px;
+                            height: 32px;
+                            border-radius: 8px;
+                            background: toque-excluir.has-hover ? Tema.superficie-alta : transparent;
+                            accessible-role: button;
+                            accessible-label: "Excluir tarefa";
+                            accessible-action-default => { Tarefas.excluir(tarefa.id); }
+                            rotulo := Text {
+                                text: "Excluir tarefa";
+                                font-size: 12px;
+                                color: toque-excluir.has-hover ? Tema.perigo : Tema.texto-suave;
+                            }
+                            toque-excluir := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { Tarefas.excluir(tarefa.id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

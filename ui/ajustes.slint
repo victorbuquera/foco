@@ -1,0 +1,83 @@
+import { ScrollView } from "std-widgets.slint";
+import { Tema, Icones } from "tema.slint";
+import { Ajustes, Registro } from "estado.slint";
+import { Clicavel, Icone, Interruptor } from "componentes.slint";
+
+component Linha inherits Clicavel {
+    in property <string> titulo;
+    in property <string> explicacao;
+    descricao: root.titulo;
+    accessible-description: root.explicacao;
+    raio: 16px;
+    background: root.sobre ? Tema.superficie-alta : Tema.superficie;
+    animate background { duration: 120ms; }
+
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 16px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: root.titulo;
+                color: Tema.texto;
+                font-size: 15px;
+                font-weight: 600;
+            }
+            Text {
+                text: root.explicacao;
+                color: Tema.texto-suave;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+}
+
+component Preferencia inherits Linha {
+    in property <bool> ligada;
+    accessible-role: switch;
+    accessible-checkable: true;
+    accessible-checked: root.ligada;
+    Interruptor { ligado: root.ligada; }
+}
+
+export component VistaAjustes inherits ScrollView {
+    callback editar-categorias();
+    vertical-stretch: 1;
+    horizontal-scrollbar-policy: always-off;
+    content-width: self.visible-width;
+    init => { Ajustes.abrir(); }
+
+    VerticalLayout {
+        width: root.visible-width;
+        alignment: start;
+        spacing: 8px;
+        padding-top: 2px;
+        padding-bottom: 16px;
+
+        Preferencia {
+            titulo: "Iniciar com o Windows";
+            explicacao: "O Foco abre sozinho na bandeja, sem mostrar a janela, quando você liga o computador.";
+            ligada: Ajustes.iniciar-com-windows;
+            clicado => { Ajustes.alternar-inicio(); }
+        }
+        Preferencia {
+            titulo: "Rastreio automático";
+            explicacao: "Registra o app ou site que está na frente. Quando o Foco abre de novo, continua como você deixou.";
+            ligada: Registro.rastreando;
+            clicado => { Registro.alternar-rastreio(); }
+        }
+        Linha {
+            titulo: "Categorias";
+            explicacao: "O que conta como trabalho, o que é distração e o que o Foco nunca olha.";
+            clicado => { root.editar-categorias(); }
+            Icone { desenho: Icones.abrir; cor: Tema.texto-suave; transform-rotation: -90deg; }
+        }
+    }
+}

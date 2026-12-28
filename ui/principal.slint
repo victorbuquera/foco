@@ -1,0 +1,155 @@
+import { Palette } from "std-widgets.slint";
+import { Tema, Icones } from "tema.slint";
+import { Registro, Vista } from "estado.slint";
+import { BotaoIcone, Clicavel, Icone } from "componentes.slint";
+import { VistaHoje } from "hoje.slint";
+import { VistaRegistro, VistaCategorias } from "registro.slint";
+import { VistaAjustes } from "ajustes.slint";
+
+component Aba inherits Rectangle {
+    in property <string> texto;
+    in property <bool> ativa;
+    in property <bool> sinal;
+    callback clicada();
+    width: rotulo.preferred-width + (root.sinal ? 12px : 0px);
+    height: rotulo.preferred-height;
+    accessible-role: tab;
+    accessible-label: root.texto;
+    accessible-item-selected: root.ativa;
+    accessible-action-default => { root.clicada(); }
+    rotulo := Text {
+        x: 0px;
+        text: root.texto;
+        color: root.ativa || toque.has-hover ? Tema.texto : Tema.neutro;
+        font-family: Tema.fonte-titulo;
+        font-size: 24px;
+        font-weight: 700;
+        vertical-alignment: center;
+        animate color { duration: 120ms; }
+    }
+    if root.sinal: Rectangle {
+        x: parent.width - self.width;
+        y: 6px;
+        width: 7px;
+        height: 7px;
+        border-radius: 3.5px;
+        background: Tema.foco;
+    }
+    toque := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicada(); }
+    }
+}
+
+component BotaoPainel inherits Clicavel {
+    descricao: "Abrir o painel";
+    width: conteudo.preferred-width;
+    height: 30px;
+    background: root.pressionado ? Tema.borda : root.sobre ? Tema.borda.brighter(0.2) : Tema.superficie-alta;
+    animate background { duration: 120ms; }
+    conteudo := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 7px;
+        VerticalLayout {
+            alignment: center;
+            Icone { desenho: Icones.painel; cor: Tema.foco; tamanho: 14px; traco: 2.6px; }
+        }
+        Text {
+            text: "Painel";
+            color: Tema.texto;
+            font-family: Tema.fonte-titulo;
+            font-size: 14px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component JanelaPrincipal inherits Window {
+    in property <string> erro;
+    in property <int> pomodoros-hoje;
+    in property <string> foco-hoje;
+    in property <int> concluidas-hoje;
+    in-out property <Vista> vista;
+    in property <image> icone;
+    callback abrir-painel();
+
+    property <Vista> antes-das-categorias: Vista.registro;
+    function editar-categorias() {
+        root.antes-das-categorias = root.vista;
+        root.vista = Vista.categorias;
+    }
+
+    title: "Foco";
+    icon: root.icone;
+    background: Tema.fundo;
+    default-font-family: Tema.fonte-texto;
+    default-font-size: 14px;
+    preferred-width: 420px;
+    preferred-height: 740px;
+    min-width: 400px;
+    min-height: 480px;
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    VerticalLayout {
+        padding: 16px;
+        padding-bottom: 0px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            spacing: 12px;
+            Aba {
+                texto: "Hoje";
+                ativa: root.vista == Vista.hoje;
+                clicada => { root.vista = Vista.hoje; }
+            }
+            Aba {
+                texto: "Registro";
+                ativa: root.vista == Vista.registro || root.vista == Vista.categorias;
+                sinal: Registro.rastreando;
+                clicada => {
+                    root.vista = Vista.registro;
+                    Registro.abrir();
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                BotaoPainel { clicado => { root.abrir-painel(); } }
+            }
+            VerticalLayout {
+                alignment: center;
+                BotaoIcone {
+                    descricao: "Ajustes";
+                    desenho: Icones.ajustes;
+                    icone: 18px;
+                    cor: root.vista == Vista.ajustes ? Tema.texto : Tema.texto-suave;
+                    clicado => { root.vista = Vista.ajustes; }
+                }
+            }
+        }
+
+        if root.erro != "": Text {
+            text: root.erro;
+            color: Tema.perigo;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+
+        if root.vista == Vista.hoje: VistaHoje {
+            foco-hoje: root.foco-hoje;
+            pomodoros-hoje: root.pomodoros-hoje;
+            concluidas-hoje: root.concluidas-hoje;
+        }
+        if root.vista == Vista.registro: VistaRegistro {
+            editar-categorias => { root.editar-categorias(); }
+        }
+        if root.vista == Vista.categorias: VistaCategorias {
+            voltar => { root.vista = root.antes-das-categorias; }
+        }
+        if root.vista == Vista.ajustes: VistaAjustes {
+            editar-categorias => { root.editar-categorias(); }
+        }
+    }
+}

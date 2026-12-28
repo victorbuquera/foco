@@ -1,0 +1,11 @@
+mod ajustes;
+mod categorias;
+pub mod comandos;
+mod db;
+pub mod icone;
+pub mod inicializacao;
+pub mod janela;
+mod rastreio;
+mod resumo;
+mod sessoes;
+mod tarefas;

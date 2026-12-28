@@ -1,0 +1,97 @@
+use serde::Serialize;
+
+use crate::comandos::{Erro, Foco};
+use crate::inicializacao::Inicializacao;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Ajustes {
+    /// Verdadeiro só quando o Windows vai mesmo abrir o Foco: desativado no Gerenciador de Tarefas, é falso.
+    pub iniciar_com_windows: bool,
+}
+
+const LIGADO: &str = "ligado";
+const INICIAR_COM_WINDOWS: &str = "iniciar_com_windows";
+
+impl Foco {
+    pub(crate) fn consultar_ajustes(&self) -> Result<Ajustes, Erro> {
+        let no_windows = self.inicializacao.as_ref().is_none_or(Inicializacao::ligada);
+        Ok(Ajustes { iniciar_com_windows: self.ajuste_ligado(INICIAR_COM_WINDOWS)? && no_windows })
+    }
+
+    pub(crate) fn definir_inicio_com_windows(&self, ligado: bool) -> Result<Ajustes, Erro> {
+        self.guardar_ajuste(INICIAR_COM_WINDOWS, if ligado { LIGADO } else { "desligado" })?;
+        // Por último: se o Windows recusar, a transação desfaz a preferência.
+        if let Some(inicializacao) = &self.inicializacao {
+            inicializacao.definir(ligado).map_err(Erro::Inicializacao)?;
+        }
+        self.consultar_ajustes()
+    }
+
+    pub(crate) fn guardar_ajuste(&self, chave: &str, valor: &str) -> Result<(), Erro> {
+        self.conn.execute(
+            "INSERT INTO ajustes (chave, valor) VALUES (?1, ?2)
+             ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
+            [chave, valor],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn ajuste_ligado(&self, chave: &str) -> Result<bool, Erro> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM ajustes WHERE chave = ?1 AND valor = ?2)";
+        Ok(self.conn.query_row(sql, [chave, LIGADO], |linha| linha.get(0))?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::comandos::{Comando, Resposta};
+    use crate::inicializacao::tests::Raiz;
+
+    fn definir(foco: &Foco, ligado: bool) -> Result<bool, Erro> {
+        match foco.executar(Comando::DefinirInicioComWindows { ligado })? {
+            Resposta::Ajustes(ajustes) => Ok(ajustes.iniciar_com_windows),
+            outra => panic!("resposta inesperada: {outra:?}"),
+        }
+    }
+
+    fn consultar(foco: &Foco) -> bool {
+        match foco.executar(Comando::ConsultarAjustes) {
+            Ok(Resposta::Ajustes(ajustes)) => ajustes.iniciar_com_windows,
+            outra => panic!("resposta inesperada: {outra:?}"),
+        }
+    }
+
+    #[test]
+    fn ligar_poe_o_foco_na_inicializacao_e_desligar_tira() {
+        let raiz = Raiz::nova();
+        let foco = Foco::em_memoria().unwrap().com_inicializacao(raiz.com_este_programa());
+        let no_windows = raiz.com_este_programa();
+        assert!(!consultar(&foco));
+        assert!(!no_windows.ligada());
+
+        assert!(definir(&foco, true).unwrap());
+        assert!(no_windows.ligada());
+
+        assert!(!definir(&foco, false).unwrap());
+        assert!(!no_windows.ligada());
+    }
+
+    #[test]
+    fn mostra_desligado_quando_a_entrada_some_do_windows() {
+        let raiz = Raiz::nova();
+        let foco = Foco::em_memoria().unwrap().com_inicializacao(raiz.com_este_programa());
+        definir(&foco, true).unwrap();
+        raiz.com_este_programa().definir(false).unwrap();
+        assert!(!consultar(&foco));
+    }
+
+    #[test]
+    fn se_o_windows_recusar_a_preferencia_nao_muda() {
+        // O nome de uma chave vai até 255 letras.
+        let recusada = Inicializacao::em(&"x".repeat(300), &std::env::current_exe().unwrap());
+        let foco = Foco::em_memoria().unwrap().com_inicializacao(recusada);
+        assert!(matches!(definir(&foco, true), Err(Erro::Inicializacao(_))));
+        assert!(!foco.ajuste_ligado(INICIAR_COM_WINDOWS).unwrap());
+    }
+}

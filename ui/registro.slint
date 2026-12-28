@@ -1,0 +1,377 @@
+import { ScrollView } from "std-widgets.slint";
+import { Tema, Icones } from "tema.slint";
+import { Registro, Classe, ItemUso } from "estado.slint";
+import {
+    Icone, Clicavel, Botao, BotaoIcone, BarraDaNota, CampoTexto, Marca, Opcao, Titulo, Total
+} from "componentes.slint";
+
+component SeletorClasse inherits Rectangle {
+    in property <string> nome;
+    in property <Classe> classe;
+    width: 118px;
+    height: 28px;
+
+    menu := ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: Registro.rotulo(Classe.trabalho);
+                enabled: root.classe != Classe.trabalho;
+                activated => { Registro.classificar(root.nome, Classe.trabalho); }
+            }
+            MenuItem {
+                title: Registro.rotulo(Classe.distracao);
+                enabled: root.classe != Classe.distracao;
+                activated => { Registro.classificar(root.nome, Classe.distracao); }
+            }
+            MenuItem {
+                title: Registro.rotulo(Classe.neutro);
+                enabled: root.classe != Classe.neutro;
+                activated => { Registro.classificar(root.nome, Classe.neutro); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Nunca olhar (apaga o que já foi registrado)";
+                enabled: root.classe != Classe.ignorado;
+                activated => { Registro.classificar(root.nome, Classe.ignorado); }
+            }
+        }
+
+        Clicavel {
+            descricao: root.nome + ": " + Registro.rotulo(root.classe) + ". Mudar categoria";
+            background: self.sobre ? Tema.borda : Tema.superficie-alta;
+            clicado => { menu.show({ x: 0px, y: root.height + 2px }); }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 8px;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Marca { classe: root.classe; }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: Registro.rotulo(root.classe);
+                    color: Tema.texto;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Icone { desenho: Icones.abrir; cor: Tema.texto-suave; tamanho: 11px; }
+                }
+            }
+        }
+    }
+}
+
+component PainelNota inherits Rectangle {
+    border-radius: 16px;
+    background: Tema.superficie;
+    height: corpo.preferred-height;
+
+    corpo := VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        if Registro.nota == "": VerticalLayout {
+            spacing: 6px;
+            Text {
+                text: Registro.rastreando ? "De olho na janela da frente" : "O rastreio está pausado";
+                color: Tema.texto;
+                font-family: Tema.fonte-titulo;
+                font-size: 20px;
+                font-weight: 700;
+            }
+            Text {
+                text: Registro.rastreando ? "A nota aparece assim que você usar um app de trabalho ou de distração." : "Inicie para ver aonde o seu dia vai. O Foco lê só o nome do programa e o título da janela, nunca olha janela anônima e guarda tudo neste computador.";
+                color: Tema.texto-suave;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+
+        if Registro.nota != "": HorizontalLayout {
+            spacing: 24px;
+            VerticalLayout {
+                Text {
+                    height: 60px;
+                    text: Registro.nota;
+                    color: Tema.texto;
+                    font-family: Tema.fonte-titulo;
+                    font-size: 68px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    accessible-label: "Nota do dia: " + Registro.nota;
+                }
+                Text {
+                    text: "nota do dia";
+                    color: Tema.texto-suave;
+                    font-size: 13px;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 6px;
+                Total { classe: Classe.trabalho; valor: Registro.foco; rotulo: "de foco"; }
+                Total { classe: Classe.distracao; valor: Registro.distracao; rotulo: "de distração"; }
+                Total { classe: Classe.neutro; valor: Registro.neutro; rotulo: "neutro, fora da nota"; }
+            }
+        }
+
+        if Registro.nota != "": BarraDaNota { foco: Registro.parte-de-foco; }
+
+        if !Registro.rastreando: Botao {
+            texto: "Iniciar rastreio";
+            desenho: Icones.play;
+            icone-cheio: true;
+            cor: Tema.foco;
+            cor-texto: Tema.fundo;
+            clicado => { Registro.alternar-rastreio(); }
+        }
+        if Registro.rastreando: Botao {
+            texto: "Pausar rastreio";
+            desenho: Icones.pausa;
+            clicado => { Registro.alternar-rastreio(); }
+        }
+    }
+}
+
+component LinhaDoTempo inherits Rectangle {
+    property <int> sobre: -1;
+    out property <string> detalhe: root.sobre >= 0 ? Registro.partes[root.sobre].detalhe : "";
+    property <length> passo: 22px;
+    property <length> margem: 36px;
+    property <length> hora: root.width - root.margem;
+    height: Registro.horas.length * root.passo;
+
+    for hora[indice] in Registro.horas: Rectangle {
+        x: 0px;
+        y: indice * root.passo;
+        width: root.width;
+        height: 14px;
+        Text {
+            x: 0px;
+            text: hora;
+            color: Tema.texto-suave;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            x: root.margem;
+            width: root.hora;
+            border-radius: 3px;
+            background: Tema.superficie;
+        }
+    }
+    for parte[indice] in Registro.partes: Rectangle {
+        x: root.margem + root.hora * parte.inicio;
+        y: parte.linha * root.passo;
+        width: Math.max(1.5px, root.hora * parte.largura - 1px);
+        height: 14px;
+        border-radius: Math.min(3px, self.width / 2);
+        background: Registro.cor(parte.classe);
+        accessible-role: text;
+        accessible-label: Registro.rotulo(parte.classe) + ", " + parte.detalhe;
+        TouchArea {
+            width: Math.max(8px, parent.width);
+            changed has-hover => {
+                if (self.has-hover) {
+                    root.sobre = indice;
+                } else if (root.sobre == indice) {
+                    root.sobre = -1;
+                }
+            }
+        }
+    }
+}
+
+component LinhaUso inherits HorizontalLayout {
+    in property <ItemUso> uso;
+    height: 36px;
+    spacing: 10px;
+    Text {
+        horizontal-stretch: 1;
+        min-width: 40px;
+        text: uso.nome;
+        color: Tema.texto;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    Text {
+        text: uso.tempo;
+        color: Tema.texto-suave;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+    VerticalLayout {
+        alignment: center;
+        SeletorClasse { nome: uso.nome; classe: uso.classe; }
+    }
+}
+
+export component VistaRegistro inherits VerticalLayout {
+    callback editar-categorias();
+    spacing: 12px;
+
+    PainelNota { }
+
+    rolagem := ScrollView {
+        vertical-stretch: 1;
+        horizontal-scrollbar-policy: always-off;
+        content-width: self.visible-width;
+        VerticalLayout {
+            width: rolagem.visible-width;
+            alignment: start;
+            spacing: 10px;
+            padding-top: 4px;
+            padding-right: 8px;
+            padding-bottom: 16px;
+
+            if Registro.horas.length > 0: VerticalLayout {
+                spacing: 10px;
+                padding-bottom: 6px;
+                HorizontalLayout {
+                    height: 24px;
+                    spacing: 12px;
+                    Titulo { text: "Linha do tempo"; }
+                    Text {
+                        horizontal-stretch: 1;
+                        min-width: 40px;
+                        text: linha.detalhe;
+                        color: Tema.texto-suave;
+                        font-size: 13px;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                linha := LinhaDoTempo { }
+            }
+
+            HorizontalLayout {
+                height: 28px;
+                Titulo {
+                    horizontal-stretch: 1;
+                    text: "Onde o tempo foi";
+                }
+                editar := Clicavel {
+                    descricao: "Editar categorias";
+                    width: rotulo-editar.preferred-width;
+                    clicado => { root.editar-categorias(); }
+                    rotulo-editar := Text {
+                        text: "Editar categorias";
+                        color: editar.sobre ? Tema.texto : Tema.foco;
+                        font-size: 13px;
+                    }
+                }
+            }
+            if Registro.usos.length == 0: Text {
+                text: "Os apps e sites de hoje aparecem aqui.";
+                color: Tema.texto-suave;
+                font-size: 13px;
+            }
+            VerticalLayout {
+                for uso in Registro.usos: LinhaUso { uso: uso; }
+            }
+        }
+    }
+}
+
+export component VistaCategorias inherits VerticalLayout {
+    callback voltar();
+    property <Classe> aberta: Classe.trabalho;
+    function abrir(classe: Classe) {
+        root.aberta = classe;
+        Registro.abrir-categoria(classe);
+    }
+    init => { Registro.abrir-categoria(root.aberta); }
+    spacing: 12px;
+
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        BotaoIcone {
+            descricao: "Voltar ao registro";
+            desenho: Icones.voltar;
+            clicado => { root.voltar(); }
+        }
+        Titulo { text: "Categorias"; }
+    }
+
+    Rectangle {
+        height: 42px;
+        border-radius: 12px;
+        background: Tema.superficie;
+        HorizontalLayout {
+            padding: 4px;
+            spacing: 4px;
+            for classe in [Classe.trabalho, Classe.distracao, Classe.neutro, Classe.ignorado]: Opcao {
+                texto: Registro.rotulo(classe);
+                ativa: root.aberta == classe;
+                clicada => { root.abrir(classe); }
+            }
+        }
+    }
+
+    Text {
+        text: root.aberta == Classe.trabalho ? "Conta como foco na nota do dia."
+            : root.aberta == Classe.distracao ? "Baixa a nota do dia."
+            : root.aberta == Classe.neutro ? "Aparece na linha do tempo, mas não muda a nota."
+            : "O Foco não registra nada destes apps e sites.";
+        color: Tema.texto-suave;
+        font-size: 13px;
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        campo := CampoTexto {
+            dica: "Nome do app ou site";
+            enviado(texto) => { Registro.classificar(texto, root.aberta) }
+        }
+        Botao {
+            texto: "Adicionar";
+            cor: Tema.foco;
+            cor-texto: Tema.fundo;
+            clicado => { campo.enviar(); }
+        }
+    }
+
+    rolagem := ScrollView {
+        vertical-stretch: 1;
+        horizontal-scrollbar-policy: always-off;
+        content-width: self.visible-width;
+        VerticalLayout {
+            width: rolagem.visible-width;
+            alignment: start;
+            padding-right: 8px;
+            padding-bottom: 16px;
+            for nome in Registro.categoria-aberta: HorizontalLayout {
+                height: 36px;
+                spacing: 10px;
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 40px;
+                    text: nome;
+                    color: Tema.texto;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    SeletorClasse { nome: nome; classe: root.aberta; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    BotaoIcone {
+                        descricao: "Tirar " + nome + " da lista";
+                        desenho: Icones.fechar;
+                        icone: 13px;
+                        cor: #5a5a5a;
+                        cor-sobre: Tema.perigo;
+                        clicado => { Registro.remover(nome); }
+                    }
+                }
+            }
+        }
+    }
+}

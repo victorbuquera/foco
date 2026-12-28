@@ -1,0 +1,839 @@
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Tema, Icones } from "tema.slint";
+import { Registro, Classe } from "estado.slint";
+import { BarraDaNota, Botao, Icone, Marca, Opcao, Titulo, Total } from "componentes.slint";
+
+export struct ResumoDeHoje {
+    data: string,
+    foco: string,
+    // Vazio enquanto não há dias anteriores para comparar.
+    ritmo: string,
+    acima-da-media: bool,
+    // Vazia enquanto não há trabalho nem distração para medir.
+    nota: string,
+    parte-de-foco: float,
+    pomodoros: int,
+    tarefas-feitas: int,
+    tarefas: int,
+    melhor-trecho: string,
+    // Primeira coluna e quantas são; zero quando não há trecho.
+    trecho-inicio: int,
+    trecho-colunas: int,
+}
+
+// Dez minutos do dia. Foco, distração e neutro vão de 0 a 1.
+export struct ColunaDoDia {
+    foco: float,
+    distracao: float,
+    neutro: float,
+    passou: bool,
+    detalhe: string,
+}
+
+export struct ResumoDoPeriodo {
+    dias: int,
+    foco: string,
+    nota: string,
+    pomodoros: int,
+    tarefas: int,
+    media: string,
+    comparacao: string,
+    // Horas no topo do gráfico por dia.
+    escala: int,
+    distracao: string,
+    neutro: string,
+    parte-de-foco: float,
+    parte-de-distracao: float,
+    parte-neutra: float,
+    outros-usos: string,
+    melhor-horario: string,
+}
+
+export struct BarraDoDia {
+    rotulo: string,
+    valor: string,
+    // Em horas.
+    foco: float,
+    distracao: float,
+    hoje: bool,
+    detalhe: string,
+}
+
+export struct BarraDeUso {
+    nome: string,
+    tempo: string,
+    // Em relação ao maior.
+    parte: float,
+    classe: Classe,
+}
+
+export struct HoraDoDia {
+    parte: float,
+    destaque: bool,
+    detalhe: string,
+}
+
+export struct LinhaDeTarefa {
+    titulo: string,
+    tempo: string,
+    pomodoros: int,
+    concluida: bool,
+}
+
+export struct ResumoDaConstancia {
+    sequencia: int,
+    recorde: int,
+    falta-hoje: string,
+}
+
+export struct DiaDoCalendario {
+    semana: int,
+    dia: int,
+    // De 0, sem foco, a 5.
+    nivel: int,
+    hoje: bool,
+    detalhe: string,
+}
+
+export struct MesDoCalendario {
+    semana: int,
+    nome: string,
+}
+
+export global DadosDoPainel {
+    in property <bool> rastreando;
+    in property <ResumoDeHoje> hoje;
+    in property <[string]> horas;
+    in property <[ColunaDoDia]> colunas;
+    in property <ResumoDoPeriodo> periodo;
+    in property <[BarraDoDia]> barras;
+    in property <[BarraDeUso]> usos;
+    in property <[HoraDoDia]> horarios;
+    in property <[LinhaDeTarefa]> tarefas;
+    in property <ResumoDaConstancia> constancia;
+    in property <[DiaDoCalendario]> calendario;
+    in property <[MesDoCalendario]> meses;
+
+    callback escolher-periodo(int);
+    callback iniciar-rastreio();
+}
+
+// Os cantos de foco de câmera do ícone: acendem em sentido horário, a partir do superior esquerdo.
+component Colchete inherits Rectangle {
+    in property <int> acesos: 4;
+    in property <color> cor: Tema.recompensa;
+    in property <length> braco;
+    in property <length> traco;
+    for canto in 4: Rectangle {
+        property <bool> na-direita: canto == 1 || canto == 2;
+        property <bool> embaixo: canto >= 2;
+        x: self.na-direita ? root.width - self.width : 0px;
+        y: self.embaixo ? root.height - self.height : 0px;
+        width: root.braco;
+        height: root.braco;
+        clip: true;
+        Rectangle {
+            x: parent.na-direita ? parent.width - self.width : 0px;
+            y: parent.embaixo ? parent.height - self.height : 0px;
+            width: root.width;
+            height: root.height;
+            border-width: root.traco;
+            border-radius: root.traco;
+            border-color: canto < root.acesos ? root.cor : #4a4a4a;
+        }
+    }
+}
+
+component Suave inherits Text {
+    color: Tema.texto-suave;
+    font-size: 13px;
+    vertical-alignment: center;
+}
+
+component Legenda inherits HorizontalLayout {
+    in property <Classe> classe;
+    horizontal-stretch: 0;
+    spacing: 7px;
+    VerticalLayout {
+        alignment: center;
+        Marca { classe: root.classe; }
+    }
+    @children
+}
+
+component Destaque inherits Text {
+    color: Tema.texto;
+    font-family: Tema.fonte-titulo;
+    font-weight: 700;
+    vertical-alignment: center;
+}
+
+component Medida inherits VerticalLayout {
+    in property <string> valor;
+    in property <string> rotulo;
+    horizontal-stretch: 0;
+    alignment: end;
+    spacing: 6px;
+    HorizontalLayout {
+        alignment: start;
+        spacing: 8px;
+        Destaque {
+            text: root.valor;
+            font-size: 34px;
+            accessible-label: root.valor + " " + root.rotulo;
+        }
+        VerticalLayout {
+            alignment: end;
+            padding-bottom: 6px;
+            Suave {
+                text: root.rotulo;
+                accessible-role: none;
+            }
+        }
+    }
+    VerticalLayout {
+        height: 24px;
+        alignment: center;
+        @children
+    }
+}
+
+component Hoje inherits HorizontalLayout {
+    in property <bool> estreito;
+    property <ResumoDeHoje> hoje: DadosDoPainel.hoje;
+    // Uma por tarefa, até caber.
+    property <int> partes: Math.clamp(root.hoje.tarefas, 1, 20);
+    spacing: root.estreito ? 26px : 44px;
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 2px;
+        Suave {
+            text: root.hoje.data;
+            font-size: 14px;
+        }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 12px;
+            Destaque {
+                height: 72px;
+                text: root.hoje.foco;
+                font-size: 76px;
+                accessible-label: root.hoje.foco + " de foco hoje";
+            }
+            VerticalLayout {
+                alignment: end;
+                padding-bottom: 8px;
+                Destaque {
+                    text: "de foco hoje";
+                    font-size: 20px;
+                    accessible-role: none;
+                }
+            }
+        }
+        HorizontalLayout {
+            height: 24px;
+            alignment: start;
+            spacing: 8px;
+            if root.hoje.ritmo != "": VerticalLayout {
+                alignment: center;
+                Icone {
+                    desenho: "M 12 5 L 21 19 L 3 19 Z";
+                    cheio: true;
+                    tamanho: 10px;
+                    cor: root.hoje.acima-da-media ? Tema.foco : Tema.texto-suave;
+                    transform-rotation: root.hoje.acima-da-media ? 0deg : 180deg;
+                }
+            }
+            Suave {
+                min-width: 60px;
+                text: root.hoje.ritmo != "" ? root.hoje.ritmo
+                    : "No segundo dia de foco, a sua média aparece aqui";
+                font-size: 14px;
+                overflow: elide;
+            }
+        }
+    }
+
+    Medida {
+        valor: root.hoje.nota != "" ? root.hoje.nota : "–";
+        rotulo: "nota do dia";
+        BarraDaNota {
+            min-width: root.estreito ? 132px : 200px;
+            foco: root.hoje.parte-de-foco;
+            visible: root.hoje.nota != "";
+        }
+    }
+    Medida {
+        valor: root.hoje.pomodoros;
+        rotulo: root.hoje.pomodoros == 1 ? "pomodoro" : "pomodoros";
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            // Quatro pomodoros fecham um ciclo, como quatro cantos fecham o colchete.
+            for ciclo in Math.clamp(Math.ceil(root.hoje.pomodoros / 4), 1, 5): Colchete {
+                width: 22px;
+                height: 22px;
+                traco: 4px;
+                braco: 8px;
+                acesos: root.hoje.pomodoros - ciclo * 4;
+            }
+        }
+    }
+    Medida {
+        valor: root.hoje.tarefas > 0 ? root.hoje.tarefas-feitas + " de " + root.hoje.tarefas : "0";
+        rotulo: "tarefas";
+        HorizontalLayout {
+            min-width: root.estreito ? 132px : 170px;
+            height: 14px;
+            spacing: 3px;
+            for parte in root.partes: Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 2px;
+                background: parte * root.hoje.tarefas < root.hoje.tarefas-feitas * root.partes
+                    ? Tema.recompensa : Tema.superficie-alta;
+            }
+        }
+    }
+}
+
+// Cada coluna são dez minutos: o foco sobe do chão e a distração desce do teto.
+component LinhaDoDia inherits Rectangle {
+    property <int> sobre: -1;
+    out property <string> detalhe: root.sobre >= 0 ? DadosDoPainel.colunas[root.sobre].detalhe : "";
+    property <int> horas: DadosDoPainel.horas.length;
+    property <length> vao: 3px;
+    property <length> vao-da-hora: 10px;
+    property <length> vaos: (root.horas - 1) * root.vao-da-hora + root.horas * 5 * root.vao;
+    property <length> coluna: (root.width - root.vaos) / Math.max(1, root.horas * 6);
+    property <length> margem: 8px;
+    property <length> pista: 96px;
+    height: root.pista + 2 * root.margem + 20px;
+
+    pure function inteiro(medida: length) -> length {
+        Math.round(medida / 1px) * 1px
+    }
+    pure function esquerda(indice: int) -> length {
+        root.inteiro(indice * (root.coluna + root.vao)
+            + Math.floor(indice / 6) * (root.vao-da-hora - root.vao))
+    }
+
+    for coluna[indice] in DadosDoPainel.colunas: Rectangle {
+        x: root.esquerda(indice);
+        y: root.margem;
+        width: root.inteiro(root.coluna);
+        height: root.pista;
+        border-radius: 3px;
+        clip: true;
+        background: !coluna.passou ? #161616 : toque.has-hover ? #3a3a3a : Tema.superficie-alta;
+        if coluna.foco + coluna.distracao + coluna.neutro > 0: Rectangle {
+            accessible-role: text;
+            accessible-label: coluna.detalhe;
+            azul := Rectangle {
+                y: parent.height - self.height;
+                height: parent.height * coluna.foco;
+                background: Tema.foco;
+            }
+            Rectangle {
+                y: azul.y - self.height;
+                height: parent.height * coluna.neutro;
+                background: Tema.neutro;
+            }
+            Rectangle {
+                y: 0px;
+                height: parent.height * coluna.distracao;
+                background: Tema.distracao;
+            }
+        }
+        toque := TouchArea {
+            changed has-hover => {
+                if (self.has-hover) {
+                    root.sobre = indice;
+                } else if (root.sobre == indice) {
+                    root.sobre = -1;
+                }
+            }
+        }
+    }
+    for hora[indice] in DadosDoPainel.horas: Suave {
+        x: root.esquerda(indice * 6);
+        y: root.pista + 2 * root.margem;
+        height: 20px;
+        text: hora;
+        font-size: 12px;
+    }
+    if DadosDoPainel.hoje.trecho-colunas > 0: Colchete {
+        x: root.esquerda(DadosDoPainel.hoje.trecho-inicio) - 6px;
+        y: 0px;
+        width: root.esquerda(DadosDoPainel.hoje.trecho-inicio + DadosDoPainel.hoje.trecho-colunas - 1)
+            + root.inteiro(root.coluna) + 6px - self.x;
+        height: root.pista + 2 * root.margem;
+        braco: 12px;
+        traco: 2.5px;
+    }
+}
+
+component Cartao inherits Rectangle {
+    in property <string> titulo;
+    in property <string> nota;
+    border-radius: 16px;
+    background: Tema.superficie;
+    min-width: 200px;
+    preferred-width: 200px;
+    VerticalLayout {
+        padding: 20px;
+        padding-top: 14px;
+        spacing: 12px;
+        HorizontalLayout {
+            height: 26px;
+            spacing: 12px;
+            Titulo { text: root.titulo; }
+            Suave {
+                horizontal-stretch: 1;
+                min-width: 20px;
+                text: root.nota;
+                horizontal-alignment: right;
+                overflow: elide;
+            }
+        }
+        @children
+    }
+}
+
+component FocoPorDia inherits Rectangle {
+    property <int> sobre: -1;
+    out property <string> detalhe: root.sobre >= 0 ? DadosDoPainel.barras[root.sobre].detalhe : "";
+    property <bool> semana: DadosDoPainel.barras.length <= 7;
+    property <length> area: root.height - (root.semana ? 44px : 24px);
+    property <length> hora: root.area / Math.max(1, DadosDoPainel.periodo.escala);
+    property <length> passo: root.width / Math.max(1, DadosDoPainel.barras.length);
+    property <length> barra: Math.floor(Math.min(48px, root.passo * 0.76) / 1px) * 1px;
+    min-height: 170px;
+    vertical-stretch: 1;
+
+    for dia[indice] in DadosDoPainel.barras: Rectangle {
+        x: root.passo * indice;
+        width: root.passo;
+        accessible-role: text;
+        accessible-label: dia.detalhe;
+        Rectangle {
+            x: Math.round((parent.width - self.width) / 2px) * 1px;
+            y: 0px;
+            width: root.barra;
+            height: root.area;
+            border-radius: 4px;
+            clip: true;
+            background: toque.has-hover ? #333333 : Tema.superficie-alta;
+            azul := Rectangle {
+                y: parent.height - self.height;
+                height: root.hora * dia.foco;
+                background: Tema.foco;
+            }
+            Rectangle {
+                y: azul.y - self.height - (dia.foco > 0 ? 2px : 0px);
+                height: root.hora * dia.distracao;
+                background: Tema.distracao;
+            }
+        }
+        // Num mês, o rótulo é mais largo que a coluna.
+        Suave {
+            x: Math.min((parent.width - self.width) / 2, root.width - parent.x - self.width);
+            y: root.area + 6px;
+            text: dia.rotulo;
+            color: dia.hoje ? Tema.texto : Tema.texto-suave;
+            font-size: 12px;
+            accessible-role: none;
+        }
+        if root.semana: Text {
+            y: root.area + 23px;
+            width: parent.width;
+            text: dia.valor;
+            color: Tema.texto;
+            font-size: 14px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            accessible-role: none;
+        }
+        toque := TouchArea {
+            changed has-hover => {
+                if (self.has-hover) {
+                    root.sobre = indice;
+                } else if (root.sobre == indice) {
+                    root.sobre = -1;
+                }
+            }
+        }
+    }
+    // Cada bloco é uma hora: o corte dispensa um eixo.
+    for corte in DadosDoPainel.periodo.escala - 1: Rectangle {
+        y: Math.round((root.area - root.hora * (corte + 1)) / 1px) * 1px - 1px;
+        height: 2px;
+        background: Tema.superficie;
+    }
+}
+
+component OndeFoi inherits VerticalLayout {
+    property <ResumoDoPeriodo> periodo: DadosDoPainel.periodo;
+    spacing: 14px;
+    alignment: start;
+    if DadosDoPainel.usos.length == 0: Suave {
+        text: DadosDoPainel.rastreando ? "Os apps e sites que você usar aparecem aqui."
+            : "Com o rastreio ligado, os apps e sites que você usar aparecem aqui.";
+        wrap: word-wrap;
+    }
+    if DadosDoPainel.usos.length > 0: HorizontalLayout {
+        height: 14px;
+        spacing: 2px;
+        for parte in [
+            { classe: Classe.trabalho, tamanho: root.periodo.parte-de-foco },
+            { classe: Classe.neutro, tamanho: root.periodo.parte-neutra },
+            { classe: Classe.distracao, tamanho: root.periodo.parte-de-distracao },
+        ]: Rectangle {
+            min-width: 0px;
+            preferred-width: 0px;
+            horizontal-stretch: parte.tamanho;
+            border-radius: 2px;
+            background: Registro.cor(parte.classe);
+        }
+    }
+    if DadosDoPainel.usos.length > 0: FlexboxLayout {
+        spacing-horizontal: 18px;
+        spacing-vertical: 4px;
+        Total { classe: Classe.trabalho; valor: root.periodo.foco; rotulo: "de foco"; }
+        Total { classe: Classe.neutro; valor: root.periodo.neutro; rotulo: "neutro"; }
+        Total { classe: Classe.distracao; valor: root.periodo.distracao; rotulo: "de distração"; }
+    }
+    if DadosDoPainel.usos.length > 0: VerticalLayout {
+        for uso in DadosDoPainel.usos: HorizontalLayout {
+            height: 25px;
+            spacing: 12px;
+            Text {
+                width: 38%;
+                text: uso.nome;
+                color: Tema.texto;
+                font-size: 13px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                Rectangle {
+                    x: 0px;
+                    width: Math.max(3px, parent.width * uso.parte);
+                    height: 8px;
+                    border-radius: 2px;
+                    background: Registro.cor(uso.classe);
+                }
+            }
+            Suave {
+                width: 50px;
+                text: uso.tempo;
+                horizontal-alignment: right;
+            }
+        }
+        if root.periodo.outros-usos != "": Suave {
+            height: 25px;
+            text: root.periodo.outros-usos;
+        }
+    }
+}
+
+component Horarios inherits Rectangle {
+    property <int> sobre: -1;
+    out property <string> detalhe: root.sobre >= 0 ? DadosDoPainel.horarios[root.sobre].detalhe : "";
+    property <length> area: root.height - 24px;
+    property <length> passo: root.width / 24;
+    min-height: 110px;
+    vertical-stretch: 1;
+    for hora[indice] in DadosDoPainel.horarios: Rectangle {
+        x: root.passo * indice;
+        width: root.passo;
+        accessible-role: text;
+        accessible-label: hora.detalhe;
+        Rectangle {
+            x: 0px;
+            y: root.area - self.height;
+            width: parent.width - 3px;
+            height: Math.max(3px, root.area * hora.parte);
+            border-radius: 2px;
+            background: hora.parte == 0 ? Tema.superficie-alta : hora.destaque ? Tema.foco : #2f5f99;
+        }
+        if Math.mod(indice, 6) == 0: Suave {
+            x: 0px;
+            y: root.area + 6px;
+            text: indice + "h";
+            font-size: 12px;
+            accessible-role: none;
+        }
+        TouchArea {
+            changed has-hover => {
+                if (self.has-hover) {
+                    root.sobre = indice;
+                } else if (root.sobre == indice) {
+                    root.sobre = -1;
+                }
+            }
+        }
+    }
+}
+
+component TarefasComFoco inherits VerticalLayout {
+    alignment: start;
+    if DadosDoPainel.tarefas.length == 0: Suave {
+        text: "As tarefas em que você focar aparecem aqui, da que levou mais tempo para a que levou menos.";
+        wrap: word-wrap;
+    }
+    for tarefa in DadosDoPainel.tarefas: HorizontalLayout {
+        height: 30px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 5px;
+                border-width: tarefa.concluida ? 0px : 1.5px;
+                border-color: #5a5a5a;
+                background: tarefa.concluida ? Tema.recompensa : transparent;
+                if tarefa.concluida: Icone {
+                    desenho: Icones.certo;
+                    tamanho: 12px;
+                    traco: 2.4px;
+                    cor: Tema.fundo;
+                }
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 40px;
+            text: tarefa.titulo;
+            color: Tema.texto;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        HorizontalLayout {
+            width: 34px;
+            spacing: 5px;
+            visible: tarefa.pomodoros > 0;
+            accessible-role: text;
+            accessible-label: tarefa.pomodoros + (tarefa.pomodoros == 1 ? " pomodoro" : " pomodoros");
+            VerticalLayout {
+                alignment: center;
+                Colchete { width: 12px; height: 12px; traco: 2px; braco: 4px; }
+            }
+            Suave { text: tarefa.pomodoros; accessible-role: none; }
+        }
+        Suave {
+            width: 46px;
+            text: tarefa.tempo;
+            color: Tema.texto;
+            horizontal-alignment: right;
+        }
+    }
+}
+
+component Calendario inherits Rectangle {
+    property <int> sobre: -1;
+    out property <string> detalhe: root.sobre >= 0 ? DadosDoPainel.calendario[root.sobre].detalhe : "";
+    property <int> semanas: DadosDoPainel.calendario[DadosDoPainel.calendario.length - 1].semana + 1;
+    property <length> passo: Math.clamp(Math.floor((root.width + 3px) / root.semanas / 1px), 15, 18) * 1px;
+    property <length> cabecalho: 18px;
+    property <[color]> niveis: [Tema.superficie-alta, #22344b, #27496f, #2f649f, #3b81cf, Tema.foco];
+    height: root.cabecalho + 7 * root.passo;
+    // As semanas mais antigas que não cabem ficam de fora.
+    pure function coluna(semana: int) -> length {
+        root.width - (root.semanas - semana) * root.passo + 3px
+    }
+    for mes in DadosDoPainel.meses: Suave {
+        x: root.coluna(mes.semana);
+        y: 0px;
+        visible: self.x >= 0px;
+        text: mes.nome;
+        font-size: 12px;
+    }
+    for dia[indice] in DadosDoPainel.calendario: Rectangle {
+        x: root.coluna(dia.semana);
+        y: root.cabecalho + dia.dia * root.passo;
+        width: root.passo - 3px;
+        height: root.passo - 3px;
+        visible: self.x >= 0px;
+        border-radius: 3px;
+        border-width: dia.hoje || toque.has-hover ? 1.5px : 0px;
+        border-color: Tema.texto;
+        background: root.niveis[dia.nivel];
+        accessible-role: text;
+        accessible-label: dia.detalhe;
+        toque := TouchArea {
+            changed has-hover => {
+                if (self.has-hover) {
+                    root.sobre = indice;
+                } else if (root.sobre == indice) {
+                    root.sobre = -1;
+                }
+            }
+        }
+    }
+}
+
+component NumeroDoPeriodo inherits HorizontalLayout {
+    in property <string> valor;
+    in property <string> rotulo;
+    spacing: 6px;
+    Destaque { text: root.valor; font-size: 20px; }
+    Suave { text: root.rotulo; }
+}
+
+export component JanelaPainel inherits Window {
+    in property <image> icone;
+    in property <string> erro;
+    property <ResumoDoPeriodo> periodo: DadosDoPainel.periodo;
+    // Metade de uma tela comum.
+    property <bool> estreito: rolagem.visible-width < 1000px;
+    title: "Painel do Foco";
+    icon: root.icone;
+    background: Tema.fundo;
+    default-font-family: Tema.fonte-texto;
+    default-font-size: 14px;
+    min-width: 900px;
+    min-height: 560px;
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    rolagem := ScrollView {
+        horizontal-scrollbar-policy: always-off;
+        content-width: self.visible-width;
+        VerticalLayout {
+            width: rolagem.visible-width;
+            height: Math.max(rolagem.visible-height, self.preferred-height);
+            padding: 28px;
+            padding-top: 20px;
+            padding-bottom: 24px;
+            spacing: 14px;
+
+            if root.erro != "": Text {
+                text: root.erro;
+                color: Tema.perigo;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+
+            Hoje { estreito: root.estreito; }
+
+            VerticalLayout {
+                padding-top: 4px;
+                spacing: 6px;
+                HorizontalLayout {
+                    height: 28px;
+                    spacing: 18px;
+                    Legenda { classe: Classe.trabalho; Suave { text: "foco"; } }
+                    Legenda { classe: Classe.neutro; Suave { text: "neutro"; } }
+                    Legenda { classe: Classe.distracao; Suave { text: "distração"; } }
+                    Suave {
+                        horizontal-stretch: 1;
+                        min-width: 40px;
+                        text: linha.detalhe != "" ? linha.detalhe : DadosDoPainel.hoje.melhor-trecho;
+                        horizontal-alignment: right;
+                        overflow: elide;
+                    }
+                    if !DadosDoPainel.rastreando: Botao {
+                        height: 28px;
+                        texto: "Iniciar rastreio";
+                        clicado => { DadosDoPainel.iniciar-rastreio(); }
+                    }
+                }
+                linha := LinhaDoDia { }
+            }
+
+            HorizontalLayout {
+                height: 42px;
+                spacing: root.estreito ? 18px : 24px;
+                Rectangle {
+                    width: root.estreito ? 160px : 190px;
+                    border-radius: 12px;
+                    background: Tema.superficie;
+                    HorizontalLayout {
+                        padding: 4px;
+                        spacing: 4px;
+                        for dias in [7, 30]: Opcao {
+                            texto: dias + " dias";
+                            ativa: root.periodo.dias == dias;
+                            clicada => { DadosDoPainel.escolher-periodo(dias); }
+                        }
+                    }
+                }
+                NumeroDoPeriodo { valor: root.periodo.foco; rotulo: "de foco"; }
+                if root.periodo.nota != "": NumeroDoPeriodo { valor: root.periodo.nota; rotulo: "de nota"; }
+                NumeroDoPeriodo {
+                    valor: root.periodo.pomodoros;
+                    rotulo: root.periodo.pomodoros == 1 ? "pomodoro" : "pomodoros";
+                }
+                NumeroDoPeriodo {
+                    valor: root.periodo.tarefas;
+                    rotulo: root.periodo.tarefas == 1 ? "tarefa feita" : "tarefas feitas";
+                }
+                Suave {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.periodo.comparacao;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                }
+            }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 14px;
+                Cartao {
+                    horizontal-stretch: 3;
+                    titulo: "Foco por dia";
+                    nota: grafico.detalhe != "" ? grafico.detalhe
+                        : root.periodo.media != "" ? root.periodo.media : "Cada bloco é uma hora";
+                    grafico := FocoPorDia { }
+                }
+                Cartao {
+                    horizontal-stretch: 2;
+                    titulo: "Onde o tempo foi";
+                    OndeFoi { }
+                }
+            }
+            HorizontalLayout {
+                spacing: 14px;
+                Cartao {
+                    horizontal-stretch: 1;
+                    titulo: "Melhor horário";
+                    nota: horarios.detalhe != "" ? horarios.detalhe
+                        : root.periodo.melhor-horario != "" ? root.periodo.melhor-horario
+                        : "A partir de 3 dias";
+                    horarios := Horarios { }
+                }
+                Cartao {
+                    horizontal-stretch: 1;
+                    titulo: "Tarefas com mais foco";
+                    TarefasComFoco { }
+                }
+                Cartao {
+                    horizontal-stretch: 1;
+                    titulo: "Constância";
+                    nota: calendario.detalhe != "" ? calendario.detalhe : DadosDoPainel.constancia.falta-hoje;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Destaque {
+                            text: DadosDoPainel.constancia.sequencia;
+                            color: Tema.recompensa;
+                            font-size: 28px;
+                        }
+                        Suave {
+                            text: DadosDoPainel.constancia.sequencia == 1 ? "dia seguido" : "dias seguidos";
+                        }
+                        Suave {
+                            horizontal-stretch: 1;
+                            text: "recorde: " + DadosDoPainel.constancia.recorde;
+                            horizontal-alignment: right;
+                        }
+                    }
+                    calendario := Calendario { }
+                }
+            }
+        }
+    }
+}

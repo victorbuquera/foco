@@ -1,0 +1,118 @@
+import { Tema, Icones } from "tema.slint";
+import { Timer, Fase, Tipo } from "estado.slint";
+import { BotaoIcone, Botao, BarraEnergia, Relogio, Cores } from "componentes.slint";
+
+export component JanelaFlutuante inherits Window {
+    property <bool> completa: Timer.estado.fase == Fase.completa;
+    in property <image> icone;
+    title: "Foco";
+    icon: root.icone;
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: Tema.fonte-texto;
+    width: 440px;
+    height: 92px;
+
+    Rectangle {
+        border-radius: 14px;
+        background: Tema.fundo;
+        border-width: 1.5px;
+        border-color: Cores.timer;
+        animate border-color { duration: 300ms; }
+
+        WindowMoveArea { }
+
+        VerticalLayout {
+            padding: 12px;
+            padding-top: 8px;
+            spacing: 8px;
+
+            HorizontalLayout {
+                spacing: 10px;
+                if !completa: Relogio {
+                    tamanho: 34px;
+                    cor: Timer.estado.fase == Fase.pausada ? Tema.texto-suave : Tema.texto;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 40px;
+                    text: completa ? (Timer.estado.tipo == Tipo.descanso ? "Descanso terminado" : "Tempo completo")
+                        : Timer.estado.tipo == Tipo.descanso ? "Descanso" : Timer.estado.tarefa;
+                    color: Tema.texto;
+                    font-size: 14px;
+                    font-weight: 600;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                if completa && Timer.estado.tipo != Tipo.descanso: VerticalLayout {
+                    alignment: center;
+                    Botao {
+                        texto: "Descansar \{Timer.estado.descanso-min} min";
+                        cor: Tema.descanso;
+                        cor-texto: Tema.fundo;
+                        clicado => { Timer.descansar(); }
+                    }
+                }
+                if completa && Timer.estado.tipo == Tipo.descanso && Timer.estado.pode-repetir: VerticalLayout {
+                    alignment: center;
+                    Botao {
+                        texto: "Voltar ao foco";
+                        cor: Tema.foco;
+                        cor-texto: Tema.fundo;
+                        clicado => { Timer.repetir(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 2px;
+                    if Timer.estado.fase == Fase.rodando: VerticalLayout {
+                        alignment: center;
+                        BotaoIcone {
+                            descricao: "Pausar";
+                            desenho: Icones.pausa;
+                            clicado => { Timer.pausar(); }
+                        }
+                    }
+                    if Timer.estado.fase == Fase.pausada: VerticalLayout {
+                        alignment: center;
+                        BotaoIcone {
+                            descricao: "Continuar";
+                            desenho: Icones.play;
+                            cheio: true;
+                            cor: Tema.foco;
+                            clicado => { Timer.retomar(); }
+                        }
+                    }
+                    if !completa: VerticalLayout {
+                        alignment: center;
+                        BotaoIcone {
+                            descricao: "Encerrar";
+                            desenho: Icones.parar;
+                            cheio: true;
+                            icone: 13px;
+                            clicado => { Timer.encerrar(); }
+                        }
+                    }
+                    if !completa && Timer.estado.tarefa-id != "": VerticalLayout {
+                        alignment: center;
+                        BotaoIcone {
+                            descricao: "Concluir tarefa";
+                            desenho: Icones.certo;
+                            cor-sobre: Tema.recompensa;
+                            clicado => { Timer.concluir-tarefa(); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        BotaoIcone {
+                            descricao: "Sair do modo foco";
+                            desenho: Icones.expandir;
+                            clicado => { Timer.sair-do-modo-foco(); }
+                        }
+                    }
+                }
+            }
+            BarraEnergia { altura: 10px; cor: Cores.timer; }
+        }
+    }
+}

@@ -1,0 +1,32 @@
+export component Bandeja inherits SystemTrayIcon {
+    in property <bool> rastreando;
+    in property <image> icone;
+    callback abrir();
+    callback abrir-painel();
+    callback alternar-rastreio();
+    callback sair();
+
+    icon: root.icone;
+    tooltip: root.rastreando ? "Foco: rastreando" : "Foco: rastreio pausado";
+    clicked => { root.abrir(); }
+
+    Menu {
+        MenuItem {
+            title: "Abrir o Foco";
+            activated => { root.abrir(); }
+        }
+        MenuItem {
+            title: "Abrir o painel";
+            activated => { root.abrir-painel(); }
+        }
+        MenuItem {
+            title: root.rastreando ? "Pausar rastreio" : "Iniciar rastreio";
+            activated => { root.alternar-rastreio(); }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: "Sair";
+            activated => { root.sair(); }
+        }
+    }
+}

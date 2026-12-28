@@ -1,0 +1,233 @@
+//! Ponto de entrada único do app: a interface e o futuro servidor MCP só falam com o banco
+//! por [`Foco::executar`].
+
+use std::fmt;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+
+use crate::db;
+use crate::inicializacao::Inicializacao;
+pub use crate::ajustes::Ajustes;
+pub use crate::categorias::{Categoria, Regra};
+pub use crate::rastreio::{Atividade, Dia, Trecho, Uso};
+pub use crate::resumo::{Balanco, DiaDoResumo, Faixa, FocoDoDia, Resumo, Sequencia, TempoDaTarefa};
+pub use crate::sessoes::{Painel, Sessao, TipoSessao};
+pub use crate::tarefas::Tarefa;
+
+/// Os comandos que recebem o id de uma tarefa também aceitam o de uma subtarefa.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "comando", rename_all = "snake_case")]
+pub enum Comando {
+    CriarTarefa { titulo: String },
+    CriarSubtarefa { tarefa_id: String, titulo: String },
+    /// Pendentes primeiro, na ordem escolhida; concluídas no fim.
+    ListarTarefas,
+    /// Conclui também as subtarefas e encerra a sessão ligada a elas.
+    ConcluirTarefa { id: String },
+    ReabrirTarefa { id: String },
+    /// `posicao` começa em 0 e segue a ordem de `ListarTarefas`, entre tarefas do mesmo nível.
+    MoverTarefa { id: String, posicao: usize },
+    ExcluirTarefa { id: String },
+
+    IniciarPomodoro { tarefa_id: String },
+    IniciarBloco { tarefa_id: String, minutos: u32 },
+    /// Conta para cima, sem limite, até `EncerrarSessao`.
+    IniciarCronometro { tarefa_id: String },
+    /// Descanso curto ou, a cada quatro pomodoros do dia, longo.
+    IniciarDescanso,
+    PausarSessao,
+    RetomarSessao,
+    EncerrarSessao,
+    /// Sessão atual, última sessão encerrada e totais do dia.
+    ConsultarPainel,
+
+    /// Fica ligado, inclusive ao reabrir o app, até `PausarRastreio`.
+    IniciarRastreio,
+    PausarRastreio,
+    /// Janela que está na frente agora. `parado_ms` é o tempo sem mouse nem teclado.
+    RegistrarJanela { programa: String, titulo: String, parado_ms: i64 },
+    /// Linha do tempo, nota e horas focadas de hoje.
+    ConsultarDia,
+    ListarCategorias,
+    /// Inclui o app ou site na lista, ou muda a categoria dele. Vale também para o que já foi registrado hoje;
+    /// com `Ignorado`, apaga tudo o que já foi registrado dele.
+    DefinirCategoria { nome: String, categoria: Categoria },
+    RemoverCategoria { nome: String },
+
+    /// Hoje e os últimos `dias`, contando com hoje: foco, apps, tarefas e horários.
+    ConsultarResumo { dias: u32 },
+    /// Dias seguidos de foco e o calendário. Percorre o histórico inteiro.
+    ConsultarSequencia,
+
+    ConsultarAjustes,
+    /// Abre o Foco na bandeja quando o usuário entra no Windows. Nasce desligado.
+    DefinirInicioComWindows { ligado: bool },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "tipo", content = "dados", rename_all = "snake_case")]
+pub enum Resposta {
+    TarefaCriada(Tarefa),
+    TarefaAtualizada(Tarefa),
+    TarefaExcluida { id: String },
+    Tarefas(Vec<Tarefa>),
+    Sessao(Sessao),
+    Painel(Painel),
+    Rastreio { ativo: bool },
+    /// Nula quando a janela não deve ser registrada.
+    Atividade(Option<Atividade>),
+    Dia(Dia),
+    Categorias(Vec<Regra>),
+    Resumo(Resumo),
+    Sequencia(Sequencia),
+    Ajustes(Ajustes),
+}
+
+#[derive(Debug)]
+pub enum Erro {
+    TituloVazio,
+    TarefaNaoEncontrada,
+    TarefaConcluida,
+    SubtarefaAninhada,
+    SessaoEmAndamento,
+    SemSessao,
+    DuracaoInvalida,
+    NomeVazio,
+    CategoriaNaoEncontrada,
+    PeriodoInvalido,
+    Inicializacao(windows::core::Error),
+    Arquivo(std::io::Error),
+    Banco(rusqlite::Error),
+}
+
+impl fmt::Display for Erro {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Erro::TituloVazio => write!(f, "O título da tarefa não pode ficar vazio."),
+            Erro::TarefaNaoEncontrada => write!(f, "Essa tarefa não existe mais."),
+            Erro::TarefaConcluida => write!(f, "Essa tarefa já foi concluída. Reabra para focar nela."),
+            Erro::SubtarefaAninhada => write!(f, "Uma subtarefa não pode ter subtarefas."),
+            Erro::SessaoEmAndamento => write!(f, "Já existe uma sessão em andamento. Encerre antes de começar outra."),
+            Erro::SemSessao => write!(f, "Nenhuma sessão em andamento."),
+            Erro::DuracaoInvalida => write!(f, "O bloco de foco deve ter entre 1 e 480 minutos."),
+            Erro::NomeVazio => write!(f, "Escreva o nome do app ou site."),
+            Erro::CategoriaNaoEncontrada => write!(f, "Esse app ou site não está na lista."),
+            Erro::PeriodoInvalido => write!(f, "O período deve ter entre 1 e 366 dias."),
+            Erro::Inicializacao(erro) => {
+                write!(f, "O Windows não deixou mudar a inicialização: {}", erro.message())
+            }
+            Erro::Arquivo(erro) => write!(f, "Erro ao acessar a pasta de dados: {erro}"),
+            Erro::Banco(erro) => write!(f, "Erro no banco de dados: {erro}"),
+        }
+    }
+}
+
+impl std::error::Error for Erro {}
+
+impl From<std::io::Error> for Erro {
+    fn from(erro: std::io::Error) -> Self {
+        Erro::Arquivo(erro)
+    }
+}
+
+impl From<rusqlite::Error> for Erro {
+    fn from(erro: rusqlite::Error) -> Self {
+        Erro::Banco(erro)
+    }
+}
+
+pub struct Foco {
+    pub(crate) conn: Connection,
+    /// Sem ela, a preferência só é guardada.
+    pub(crate) inicializacao: Option<Inicializacao>,
+    relogio: Box<dyn Fn() -> i64>,
+}
+
+impl Foco {
+    pub fn abrir(caminho: &Path) -> Result<Self, Erro> {
+        if let Some(pasta) = caminho.parent() {
+            std::fs::create_dir_all(pasta)?;
+        }
+        Ok(Self { conn: db::abrir(caminho)?, inicializacao: None, relogio: Box::new(relogio_do_sistema) })
+    }
+
+    pub fn em_memoria() -> Result<Self, Erro> {
+        Self::em_memoria_com_relogio(relogio_do_sistema)
+    }
+
+    /// O relógio devolve milissegundos desde a época Unix; serve para testar a passagem do tempo.
+    pub fn em_memoria_com_relogio(relogio: impl Fn() -> i64 + 'static) -> Result<Self, Erro> {
+        Ok(Self { conn: db::em_memoria()?, inicializacao: None, relogio: Box::new(relogio) })
+    }
+
+    pub fn com_inicializacao(self, inicializacao: Inicializacao) -> Self {
+        Self { inicializacao: Some(inicializacao), ..self }
+    }
+
+    /// Cada comando é uma transação: ou acontece inteiro, ou não muda nada.
+    pub fn executar(&self, comando: Comando) -> Result<Resposta, Erro> {
+        let transacao = self.conn.unchecked_transaction()?;
+        self.encerrar_sessao_vencida()?;
+        let resposta = match comando {
+            Comando::CriarTarefa { titulo } => Resposta::TarefaCriada(self.criar_tarefa(None, &titulo)?),
+            Comando::CriarSubtarefa { tarefa_id, titulo } => {
+                Resposta::TarefaCriada(self.criar_tarefa(Some(&tarefa_id), &titulo)?)
+            }
+            Comando::ListarTarefas => Resposta::Tarefas(self.listar_tarefas()?),
+            Comando::ConcluirTarefa { id } => Resposta::TarefaAtualizada(self.concluir_tarefa(&id)?),
+            Comando::ReabrirTarefa { id } => Resposta::TarefaAtualizada(self.reabrir_tarefa(&id)?),
+            Comando::MoverTarefa { id, posicao } => {
+                Resposta::TarefaAtualizada(self.mover_tarefa(&id, posicao)?)
+            }
+            Comando::ExcluirTarefa { id } => {
+                self.excluir_tarefa(&id)?;
+                Resposta::TarefaExcluida { id }
+            }
+            Comando::IniciarPomodoro { tarefa_id } => Resposta::Sessao(self.iniciar_pomodoro(&tarefa_id)?),
+            Comando::IniciarBloco { tarefa_id, minutos } => {
+                Resposta::Sessao(self.iniciar_bloco(&tarefa_id, minutos)?)
+            }
+            Comando::IniciarCronometro { tarefa_id } => {
+                Resposta::Sessao(self.iniciar_cronometro(&tarefa_id)?)
+            }
+            Comando::IniciarDescanso => Resposta::Sessao(self.iniciar_descanso()?),
+            Comando::PausarSessao => Resposta::Sessao(self.pausar_sessao()?),
+            Comando::RetomarSessao => Resposta::Sessao(self.retomar_sessao()?),
+            Comando::EncerrarSessao => Resposta::Sessao(self.encerrar_sessao()?),
+            Comando::ConsultarPainel => Resposta::Painel(self.consultar_painel()?),
+            Comando::IniciarRastreio => Resposta::Rastreio { ativo: self.ligar_rastreio(true)? },
+            Comando::PausarRastreio => Resposta::Rastreio { ativo: self.ligar_rastreio(false)? },
+            Comando::RegistrarJanela { programa, titulo, parado_ms } => {
+                Resposta::Atividade(self.registrar_janela(&programa, &titulo, parado_ms)?)
+            }
+            Comando::ConsultarDia => Resposta::Dia(self.consultar_dia()?),
+            Comando::ListarCategorias => Resposta::Categorias(self.listar_categorias()?),
+            Comando::DefinirCategoria { nome, categoria } => {
+                Resposta::Categorias(self.definir_categoria(&nome, categoria)?)
+            }
+            Comando::RemoverCategoria { nome } => Resposta::Categorias(self.remover_categoria(&nome)?),
+            Comando::ConsultarResumo { dias } => Resposta::Resumo(self.consultar_resumo(dias)?),
+            Comando::ConsultarSequencia => Resposta::Sequencia(self.consultar_sequencia()?),
+            Comando::ConsultarAjustes => Resposta::Ajustes(self.consultar_ajustes()?),
+            Comando::DefinirInicioComWindows { ligado } => {
+                Resposta::Ajustes(self.definir_inicio_com_windows(ligado)?)
+            }
+        };
+        transacao.commit()?;
+        Ok(resposta)
+    }
+
+    pub(crate) fn agora(&self) -> i64 {
+        (self.relogio)()
+    }
+}
+
+fn relogio_do_sistema() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("relógio do sistema anterior a 1970")
+        .as_millis() as i64
+}

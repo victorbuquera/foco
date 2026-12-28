@@ -1,0 +1,145 @@
+import { ScrollView } from "std-widgets.slint";
+import { Tema, Icones } from "tema.slint";
+import { Timer, Fase } from "estado.slint";
+import { Botao, CampoTexto, Icone } from "componentes.slint";
+import { Tarefas, CartaoTarefa } from "tarefas.slint";
+import { PainelTimer, SeletorSessao } from "timer.slint";
+
+export component VistaHoje inherits VerticalLayout {
+    in property <string> foco-hoje;
+    in property <int> pomodoros-hoje;
+    in property <int> concluidas-hoje;
+    property <int> total-hoje: root.concluidas-hoje + Tarefas.pendentes.length;
+    property <bool> mostrar-concluidas;
+    spacing: 12px;
+
+    VerticalLayout {
+        vertical-stretch: 0;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 12px;
+            Text {
+                text: root.foco-hoje + " de foco";
+                color: Tema.texto-suave;
+                font-size: 13px;
+            }
+            Text {
+                text: root.pomodoros-hoje == 1 ? "1 pomodoro" : "\{root.pomodoros-hoje} pomodoros";
+                color: root.pomodoros-hoje > 0 ? Tema.recompensa : Tema.texto-suave;
+                font-size: 13px;
+                font-weight: 600;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: "\{root.concluidas-hoje} de \{root.total-hoje} feitas";
+                color: Tema.texto-suave;
+                font-size: 13px;
+                horizontal-alignment: right;
+            }
+        }
+        Rectangle {
+            height: 8px;
+            border-radius: 4px;
+            background: Tema.superficie-alta;
+            Rectangle {
+                x: 0px;
+                width: root.total-hoje == 0 ? 0px : parent.width * root.concluidas-hoje / root.total-hoje;
+                border-radius: 4px;
+                background: Tema.recompensa;
+                animate width { duration: 450ms; easing: ease-out-back; }
+            }
+        }
+    }
+
+    if Timer.estado.fase != Fase.ociosa: PainelTimer { }
+    if Timer.estado.fase == Fase.ociosa: SeletorSessao { }
+
+    HorizontalLayout {
+        spacing: 8px;
+        campo := CampoTexto {
+            dica: "O que você vai fazer?";
+            enviado(texto) => { Tarefas.criar(texto) }
+        }
+        Botao {
+            texto: "Adicionar";
+            cor: Tema.foco;
+            cor-texto: Tema.fundo;
+            clicado => { campo.enviar(); }
+        }
+    }
+
+    rolagem := ScrollView {
+        vertical-stretch: 1;
+        horizontal-scrollbar-policy: always-off;
+        content-width: self.visible-width;
+        VerticalLayout {
+            width: rolagem.visible-width;
+            alignment: start;
+            spacing: 8px;
+            padding-top: 2px;
+            padding-bottom: 16px;
+
+            if Tarefas.pendentes.length == 0: VerticalLayout {
+                padding-top: 28px;
+                padding-bottom: 20px;
+                spacing: 6px;
+                Text {
+                    text: root.concluidas-hoje > 0 ? "Lista zerada" : "Nenhuma tarefa ainda";
+                    color: root.concluidas-hoje > 0 ? Tema.recompensa : Tema.texto;
+                    font-family: Tema.fonte-titulo;
+                    font-size: 20px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: root.concluidas-hoje > 0 ? "Você fez tudo o que planejou." : "Escreva a primeira acima e aperte o play para focar nela.";
+                    color: Tema.texto-suave;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+            }
+
+            for tarefa[i] in Tarefas.pendentes: CartaoTarefa {
+                tarefa: tarefa;
+                indice: i;
+                total: Tarefas.pendentes.length;
+            }
+
+            if Tarefas.concluidas.length > 0: Rectangle {
+                height: 36px;
+                accessible-role: button;
+                accessible-label: "Mostrar concluídas";
+                accessible-action-default => { root.mostrar-concluidas = !root.mostrar-concluidas; }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.mostrar-concluidas = !root.mostrar-concluidas; }
+                }
+                HorizontalLayout {
+                    padding-left: 8px;
+                    spacing: 8px;
+                    alignment: start;
+                    VerticalLayout {
+                        alignment: center;
+                        Icone {
+                            desenho: Icones.abrir;
+                            cor: Tema.texto-suave;
+                            tamanho: 14px;
+                            transform-rotation: root.mostrar-concluidas ? 0deg : -90deg;
+                            animate transform-rotation { duration: 160ms; }
+                        }
+                    }
+                    Text {
+                        text: "Concluídas (\{Tarefas.concluidas.length})";
+                        color: Tema.texto-suave;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            if root.mostrar-concluidas: VerticalLayout {
+                for tarefa in Tarefas.concluidas: CartaoTarefa { tarefa: tarefa; }
+            }
+        }
+    }
+}

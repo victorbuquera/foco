@@ -1,0 +1,203 @@
+use foco::comandos::{Comando, Erro, Foco, Resposta, Tarefa};
+use serde_json::json;
+
+fn criar(foco: &Foco, titulo: &str) -> Tarefa {
+    match foco.executar(Comando::CriarTarefa { titulo: titulo.into() }) {
+        Ok(Resposta::TarefaCriada(tarefa)) => tarefa,
+        outra => panic!("resposta inesperada: {outra:?}"),
+    }
+}
+
+fn criar_sub(foco: &Foco, pai: &Tarefa, titulo: &str) -> Tarefa {
+    let comando = Comando::CriarSubtarefa { tarefa_id: pai.id.clone(), titulo: titulo.into() };
+    match foco.executar(comando) {
+        Ok(Resposta::TarefaCriada(tarefa)) => tarefa,
+        outra => panic!("resposta inesperada: {outra:?}"),
+    }
+}
+
+fn listar(foco: &Foco) -> Vec<Tarefa> {
+    match foco.executar(Comando::ListarTarefas) {
+        Ok(Resposta::Tarefas(tarefas)) => tarefas,
+        outra => panic!("resposta inesperada: {outra:?}"),
+    }
+}
+
+fn titulos(tarefas: &[Tarefa]) -> Vec<&str> {
+    tarefas.iter().map(|t| t.titulo.as_str()).collect()
+}
+
+fn concluir(foco: &Foco, id: &str) -> Tarefa {
+    match foco.executar(Comando::ConcluirTarefa { id: id.into() }) {
+        Ok(Resposta::TarefaAtualizada(tarefa)) => tarefa,
+        outra => panic!("resposta inesperada: {outra:?}"),
+    }
+}
+
+fn mover(foco: &Foco, id: &str, posicao: usize) {
+    foco.executar(Comando::MoverTarefa { id: id.into(), posicao }).unwrap();
+}
+
+#[test]
+fn subtarefas_aparecem_dentro_da_tarefa() {
+    let foco = Foco::em_memoria().unwrap();
+    let pai = criar(&foco, "Casamento");
+    criar_sub(&foco, &pai, "Separar fotos");
+    let sub = criar_sub(&foco, &pai, " Editar ");
+
+    assert_eq!(sub.pai_id, Some(pai.id));
+    let lista = listar(&foco);
+    assert_eq!(titulos(&lista), ["Casamento"]);
+    assert_eq!(titulos(&lista[0].subtarefas), ["Separar fotos", "Editar"]);
+}
+
+#[test]
+fn recusa_subtarefa_invalida() {
+    let foco = Foco::em_memoria().unwrap();
+    let pai = criar(&foco, "Casamento");
+    let sub = criar_sub(&foco, &pai, "Editar");
+    let tentar = |tarefa_id: &str, titulo: &str| {
+        foco.executar(Comando::CriarSubtarefa { tarefa_id: tarefa_id.into(), titulo: titulo.into() })
+    };
+
+    assert!(matches!(tentar(&pai.id, " "), Err(Erro::TituloVazio)));
+    assert!(matches!(tentar("nao-existe", "x"), Err(Erro::TarefaNaoEncontrada)));
+    assert!(matches!(tentar(&sub.id, "x"), Err(Erro::SubtarefaAninhada)));
+}
+
+#[test]
+fn concluir_tarefa_conclui_as_subtarefas_e_vai_para_o_fim() {
+    let foco = Foco::em_memoria().unwrap();
+    let a = criar(&foco, "A");
+    criar_sub(&foco, &a, "A1");
+    criar(&foco, "B");
+
+    let concluida = concluir(&foco, &a.id);
+    assert!(concluida.concluida_em.is_some());
+    assert!(concluida.subtarefas[0].concluida_em.is_some());
+    assert_eq!(titulos(&listar(&foco)), ["B", "A"]);
+}
+
+#[test]
+fn concluir_subtarefa_nao_conclui_a_tarefa() {
+    let foco = Foco::em_memoria().unwrap();
+    let a = criar(&foco, "A");
+    let sub = criar_sub(&foco, &a, "A1");
+
+    assert!(concluir(&foco, &sub.id).concluida_em.is_some());
+    assert!(listar(&foco)[0].concluida_em.is_none());
+}
+
+#[test]
+fn concluir_de_novo_mantem_a_data_original() {
+    let hora = std::rc::Rc::new(std::cell::Cell::new(1_000));
+    let relogio = hora.clone();
+    let foco = Foco::em_memoria_com_relogio(move || relogio.get()).unwrap();
+    let a = criar(&foco, "A");
+    concluir(&foco, &a.id);
+    hora.set(9_000);
+    assert_eq!(concluir(&foco, &a.id).concluida_em, Some(1_000));
+}
+
+#[test]
+fn reabrir_subtarefa_reabre_a_tarefa() {
+    let foco = Foco::em_memoria().unwrap();
+    let a = criar(&foco, "A");
+    let a1 = criar_sub(&foco, &a, "A1");
+    criar_sub(&foco, &a, "A2");
+    concluir(&foco, &a.id);
+
+    foco.executar(Comando::ReabrirTarefa { id: a1.id }).unwrap();
+    let lista = listar(&foco);
+    assert!(lista[0].concluida_em.is_none());
+    assert_eq!(titulos(&lista[0].subtarefas), ["A1", "A2"]);
+    assert!(lista[0].subtarefas[0].concluida_em.is_none());
+    assert!(lista[0].subtarefas[1].concluida_em.is_some());
+}
+
+#[test]
+fn criar_subtarefa_em_tarefa_concluida_reabre_a_tarefa() {
+    let foco = Foco::em_memoria().unwrap();
+    let a = criar(&foco, "A");
+    concluir(&foco, &a.id);
+    criar_sub(&foco, &a, "A1");
+    assert!(listar(&foco)[0].concluida_em.is_none());
+}
+
+#[test]
+fn move_tarefas_e_subtarefas() {
+    let foco = Foco::em_memoria().unwrap();
+    let a = criar(&foco, "A");
+    let b = criar(&foco, "B");
+    let c = criar(&foco, "C");
+    criar_sub(&foco, &b, "B1");
+    let b2 = criar_sub(&foco, &b, "B2");
+
+    mover(&foco, &c.id, 0);
+    assert_eq!(titulos(&listar(&foco)), ["C", "A", "B"]);
+    mover(&foco, &c.id, 1);
+    assert_eq!(titulos(&listar(&foco)), ["A", "C", "B"]);
+    mover(&foco, &a.id, 99);
+    assert_eq!(titulos(&listar(&foco)), ["C", "B", "A"]);
+
+    mover(&foco, &b2.id, 0);
+    let lista = listar(&foco);
+    assert_eq!(titulos(&lista), ["C", "B", "A"]);
+    assert_eq!(titulos(&lista[1].subtarefas), ["B2", "B1"]);
+
+    criar(&foco, "D");
+    assert_eq!(titulos(&listar(&foco)), ["C", "B", "A", "D"]);
+}
+
+#[test]
+fn excluir_tarefa_leva_as_subtarefas_junto() {
+    let foco = Foco::em_memoria().unwrap();
+    let a = criar(&foco, "A");
+    let a1 = criar_sub(&foco, &a, "A1");
+    criar_sub(&foco, &a, "A2");
+
+    foco.executar(Comando::ExcluirTarefa { id: a1.id }).unwrap();
+    assert_eq!(titulos(&listar(&foco)[0].subtarefas), ["A2"]);
+    foco.executar(Comando::ExcluirTarefa { id: a.id }).unwrap();
+    assert!(listar(&foco).is_empty());
+}
+
+#[test]
+fn comandos_com_id_inexistente_dao_erro() {
+    let foco = Foco::em_memoria().unwrap();
+    let id = || "nao-existe".to_owned();
+    for comando in [
+        Comando::ConcluirTarefa { id: id() },
+        Comando::ReabrirTarefa { id: id() },
+        Comando::MoverTarefa { id: id(), posicao: 0 },
+        Comando::ExcluirTarefa { id: id() },
+    ] {
+        assert!(matches!(foco.executar(comando), Err(Erro::TarefaNaoEncontrada)));
+    }
+}
+
+#[test]
+fn comandos_novos_funcionam_por_json() {
+    let foco = Foco::em_memoria().unwrap();
+    let a = criar(&foco, "A");
+    for comando in [
+        json!({"comando": "criar_subtarefa", "tarefa_id": a.id, "titulo": "A1"}),
+        json!({"comando": "mover_tarefa", "id": a.id, "posicao": 0}),
+        json!({"comando": "iniciar_pomodoro", "tarefa_id": a.id}),
+        json!({"comando": "pausar_sessao"}),
+        json!({"comando": "retomar_sessao"}),
+        json!({"comando": "encerrar_sessao"}),
+        json!({"comando": "iniciar_bloco", "tarefa_id": a.id, "minutos": 60}),
+        json!({"comando": "encerrar_sessao"}),
+        json!({"comando": "iniciar_cronometro", "tarefa_id": a.id}),
+        json!({"comando": "concluir_tarefa", "id": a.id}),
+        json!({"comando": "iniciar_descanso"}),
+        json!({"comando": "consultar_painel"}),
+        json!({"comando": "reabrir_tarefa", "id": a.id}),
+        json!({"comando": "excluir_tarefa", "id": a.id}),
+    ] {
+        let resposta = foco.executar(serde_json::from_value(comando.clone()).unwrap());
+        let resposta = resposta.unwrap_or_else(|erro| panic!("{comando}: {erro}"));
+        serde_json::to_value(resposta).unwrap();
+    }
+}

@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::categorias::Categoria;
 use crate::comandos::{Ajustes, Erro, Foco};
@@ -12,6 +12,7 @@ use crate::texto::{contar, duracao_curta, enumerar, tempo_de_uso};
 
 const PASTA: &str = "Diário";
 const SECAO: &str = "## Resumo do Foco";
+const PASTA_DO_DIARIO: &str = "pasta_do_diario";
 const RESUMO_NO_OBSIDIAN: &str = "resumo_no_obsidian";
 /// O último dia já tratado, tenha ele ganhado resumo ou não.
 const RESUMIDO_ATE: &str = "resumido_ate";
@@ -32,8 +33,23 @@ impl Foco {
         self.consultar_ajustes()
     }
 
+    pub(crate) fn pasta_do_diario(&self) -> Result<Option<PathBuf>, Erro> {
+        let escolhida = self.ajuste(PASTA_DO_DIARIO)?.map(PathBuf::from);
+        Ok(escolhida.or_else(|| self.cofre.as_ref().map(|cofre| cofre.join(PASTA))))
+    }
+
+    pub(crate) fn definir_pasta_do_diario(&self, pasta: &Path) -> Result<Ajustes, Erro> {
+        // Um caminho relativo mudaria de lugar conforme de onde o Foco fosse aberto.
+        let valida = pasta.is_absolute() && pasta.is_dir();
+        let Some(texto) = pasta.to_str().filter(|_| valida) else {
+            return Err(Erro::PastaNaoEncontrada(pasta.into()));
+        };
+        self.guardar_ajuste(PASTA_DO_DIARIO, texto)?;
+        self.consultar_ajustes()
+    }
+
     pub(crate) fn gravar_resumos(&self) -> Result<Vec<String>, Erro> {
-        let Some(cofre) = &self.cofre else { return Ok(vec![]) };
+        let Some(pasta) = self.pasta_do_diario()? else { return Ok(vec![]) };
         let (ontem, ate) = (self.ontem()?, self.ajuste(RESUMIDO_ATE)?);
         if ate.as_ref() == Some(&ontem) || !self.resumo_no_obsidian()? {
             return Ok(vec![]);
@@ -44,7 +60,7 @@ impl Foco {
             let falta = dia.texto <= ontem && ate.as_ref().is_none_or(|ate| dia.texto > *ate);
             if falta
                 && let Some(resumo) = self.resumo_do_dia(&dia)?
-                && acrescentar(cofre, &dia.texto, &resumo)?
+                && acrescentar(&pasta, &dia.texto, &resumo)?
             {
                 gravados.push(dia.texto);
             }
@@ -147,8 +163,8 @@ fn literal(texto: &str) -> String {
 }
 
 /// Só escreve no fim da nota, que pode estar aberta no Obsidian. Falso se ela já tinha um resumo.
-fn acrescentar(cofre: &Path, data: &str, resumo: &str) -> Result<bool, Erro> {
-    let nota = cofre.join(PASTA).join(format!("{data}.md"));
+fn acrescentar(pasta: &Path, data: &str, resumo: &str) -> Result<bool, Erro> {
+    let nota = pasta.join(format!("{data}.md"));
     let acrescentar = || -> io::Result<bool> {
         let mut arquivo = OpenOptions::new().read(true).append(true).create(true).open(&nota)?;
         let mut existente = Vec::new();

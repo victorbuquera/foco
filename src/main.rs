@@ -5,6 +5,7 @@ mod interface;
 mod lista;
 mod lugar;
 mod painel;
+mod pasta;
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -14,7 +15,7 @@ use foco::inicializacao::{Inicializacao, NA_BANDEJA};
 use instancia::Instancia;
 use windows::Win32::System::Console::FreeConsole;
 
-/// Onde fica a pasta "Diário", que recebe o resumo de cada dia.
+/// Onde fica a pasta "Diário", que recebe o resumo de cada dia até o usuário escolher outra.
 const COFRE_DO_OBSIDIAN: &str = r"G:\Projetos\pessoal\Obsidian Vault";
 
 fn main() -> Result<(), Box<dyn Error>> {

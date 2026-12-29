@@ -33,7 +33,8 @@ Os dados dos prints são fictícios.
 - **Rastreio automático:** registra o app ou site que está na frente e separa trabalho, distração e neutro. A nota
   do dia, de 0 a 100, é a parte de foco no tempo de foco e distração.
 - **Painel:** o dia em faixas de dez minutos, os últimos 7 ou 30 dias, o melhor horário e a constância.
-- **Resumo no Obsidian:** quando o dia acaba, escreve os números dele no fim da nota do dia.
+- **Resumo no Obsidian:** quando o dia acaba, escreve os números dele no fim da nota do dia, na
+  pasta que você escolher.
 - **Bandeja:** com o rastreio ligado, continua rodando depois de fechar a janela. Pode iniciar com o Windows.
 
 ## Privacidade
@@ -54,9 +55,9 @@ Precisa do Windows e do Rust 1.95 ou mais novo.
 cargo run --release
 ```
 
-O resumo diário vai para a pasta `Diário` do cofre definido em `COFRE_DO_OBSIDIAN`, em
-[src/main.rs](src/main.rs). A variável `FOCO_COFRE` aponta para outro cofre. Para experimentar sem tocar nos
-dados de verdade, abra outro terminal e troque também o `LOCALAPPDATA`:
+A pasta que recebe o resumo diário se escolhe em Ajustes, "Pasta do diário". Até lá, vale a pasta `Diário` do
+cofre definido em `COFRE_DO_OBSIDIAN`, em [src/main.rs](src/main.rs), ou na variável `FOCO_COFRE`. Para
+experimentar sem tocar nos dados de verdade, abra outro terminal e troque também o `LOCALAPPDATA`:
 
 ```powershell
 $env:LOCALAPPDATA = "$env:TEMP\foco-teste"

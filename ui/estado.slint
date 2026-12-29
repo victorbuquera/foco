@@ -117,6 +117,10 @@ export global Ajustes {
     callback abrir();
     callback alternar-inicio();
     callback alternar-resumo();
+    // Vazia quando nenhuma foi escolhida.
+    in property <string> pasta-do-diario;
+    callback escolher-pasta();
+    callback pasta-escolhida(string);
 }
 
 export global Teclado {

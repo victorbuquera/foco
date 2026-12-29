@@ -47,6 +47,6 @@ fn ajustes_podem_ser_mudados_por_json() {
     let resposta = foco.executar(serde_json::from_value(comando).unwrap()).unwrap();
     assert_eq!(
         serde_json::to_value(resposta).unwrap(),
-        json!({"tipo": "ajustes", "dados": {"iniciar_com_windows": true, "resumo_no_obsidian": true}})
+        json!({"tipo": "ajustes", "dados": {"iniciar_com_windows": true, "resumo_no_obsidian": true, "pasta_do_diario": null}})
     );
 }

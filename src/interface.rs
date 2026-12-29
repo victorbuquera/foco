@@ -22,6 +22,7 @@ use crate::instancia::Instancia;
 use crate::lista::Hoje;
 use crate::lugar;
 use crate::painel::Quadro;
+use crate::pasta;
 
 slint::include_modules!();
 
@@ -217,6 +218,28 @@ impl App {
         ajustes.on_alternar_inicio(ao_chamar(self, |app| {
             let ligado = !app.principal.global::<Ajustes>().get_iniciar_com_windows();
             app.fazer(Comando::DefinirInicioComWindows { ligado });
+        }));
+        ajustes.on_escolher_pasta(ao_chamar(self, |app| {
+            let atual = app.principal.global::<Ajustes>().get_pasta_do_diario();
+            let janela = app.principal.as_weak();
+            pasta::escolher(lugar::identificador(app.principal.window()), atual.as_str().into(), move |escolhida| {
+                // Só falha quando o app já está fechando.
+                let _ = janela.upgrade_in_event_loop(move |janela| match escolhida {
+                    Ok(Some(pasta)) => {
+                        janela.global::<Ajustes>().invoke_pasta_escolhida(pasta.to_string_lossy().as_ref().into());
+                    }
+                    Ok(None) => {}
+                    Err(erro) => {
+                        janela.set_erro(format!("O Windows não abriu a escolha da pasta: {}", erro.message()).into());
+                    }
+                });
+            });
+        }));
+        ajustes.on_pasta_escolhida(ouvir!(self, |app, pasta| {
+            // O resumo que não coube na pasta antiga já sai na nova.
+            if app.fazer(Comando::DefinirPastaDoDiario { pasta: pasta.as_str().into() }) {
+                app.gravar_resumos();
+            }
         }));
         ajustes.on_alternar_resumo(ao_chamar(self, |app| {
             let ligado = !app.principal.global::<Ajustes>().get_resumo_no_obsidian();
@@ -430,6 +453,8 @@ impl App {
         let na_tela = self.principal.global::<Ajustes>();
         na_tela.set_iniciar_com_windows(ajustes.iniciar_com_windows);
         na_tela.set_resumo_no_obsidian(ajustes.resumo_no_obsidian);
+        let pasta = ajustes.pasta_do_diario.unwrap_or_default();
+        na_tela.set_pasta_do_diario(pasta.to_string_lossy().as_ref().into());
         Ok(())
     }
 

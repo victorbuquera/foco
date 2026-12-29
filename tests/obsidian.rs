@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use foco::comandos::{Comando, Dia, Erro, Foco, Repeticao, Resposta};
+use foco::comandos::{Ajustes, Comando, Dia, Erro, Foco, Repeticao, Resposta};
 use serde_json::json;
 
 const MINUTO: i64 = 60_000;
@@ -364,4 +364,67 @@ fn sem_cofre_nao_grava_nem_reclama() {
         serde_json::to_value(resposta).unwrap(),
         json!({"tipo": "resumos_gravados", "dados": {"dias": []}})
     );
+}
+
+fn pasta_do_diario(cena: &Cena, comando: Comando) -> Option<PathBuf> {
+    match cena.executar(comando) {
+        Resposta::Ajustes(Ajustes { pasta_do_diario, .. }) => pasta_do_diario,
+        outra => panic!("resposta inesperada: {outra:?}"),
+    }
+}
+
+#[test]
+fn a_pasta_escolhida_recebe_os_proximos_resumos() {
+    let (antigo, novo) = (Cofre::novo(), Cofre::novo());
+    let cena = Cena::com(&antigo);
+    assert_eq!(pasta_do_diario(&cena, Comando::ConsultarAjustes), Some(antigo.0.join("Diário")));
+    let tarefa = cena.tarefa("Tratar fotos");
+    cena.focar(&tarefa, 60 * MINUTO);
+    cena.passar(DIA);
+    cena.gravar();
+
+    let pasta = novo.0.join("Diário");
+    let mudada = pasta_do_diario(&cena, Comando::DefinirPastaDoDiario { pasta: pasta.clone() });
+    assert_eq!(mudada, Some(pasta.clone()));
+    assert_eq!(pasta_do_diario(&cena, Comando::ConsultarAjustes), Some(pasta));
+    cena.focar(&tarefa, 60 * MINUTO);
+    cena.passar(DIA);
+    assert_eq!(cena.gravar(), ["2026-06-16"]);
+    assert_eq!(antigo.notas(), ["2026-06-15.md"]);
+    assert_eq!(novo.notas(), ["2026-06-16.md"]);
+}
+
+#[test]
+fn escolher_a_pasta_recupera_o_resumo_que_falhou() {
+    let (antigo, novo) = (Cofre::novo(), Cofre::novo());
+    let cena = Cena::com(&antigo);
+    cena.focar(&cena.tarefa("Tratar fotos"), 60 * MINUTO);
+    cena.passar(DIA);
+    std::fs::remove_dir(antigo.0.join("Diário")).unwrap();
+    assert!(cena.foco.executar(Comando::GravarResumos).is_err());
+
+    cena.executar(Comando::DefinirPastaDoDiario { pasta: novo.0.join("Diário") });
+    assert_eq!(cena.gravar(), ["2026-06-15"]);
+}
+
+#[test]
+fn pasta_que_nao_existe_ou_relativa_nao_muda_nada() {
+    let cofre = Cofre::novo();
+    let cena = Cena::com(&cofre);
+    for pasta in [cofre.0.join("Outra"), "src".into(), "".into()] {
+        let erro = cena.foco.executar(Comando::DefinirPastaDoDiario { pasta }).unwrap_err();
+        assert!(matches!(erro, Erro::PastaNaoEncontrada(_)), "{erro:?}");
+    }
+    assert_eq!(pasta_do_diario(&cena, Comando::ConsultarAjustes), Some(cofre.0.join("Diário")));
+}
+
+#[test]
+fn sem_cofre_a_pasta_escolhida_basta() {
+    let cofre = Cofre::novo();
+    let foco = Foco::em_memoria().unwrap();
+    let comando = json!({"comando": "definir_pasta_do_diario", "pasta": cofre.0});
+    let Resposta::Ajustes(ajustes) = foco.executar(serde_json::from_value(comando).unwrap()).unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(ajustes.pasta_do_diario.as_ref(), Some(&cofre.0));
 }

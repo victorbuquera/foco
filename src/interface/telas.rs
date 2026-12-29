@@ -1267,3 +1267,20 @@ fn renomear_grava_ao_sair_do_campo_e_desfaz_com_esc() {
     uso.apertar(Key::Return);
     assert_eq!(uso.habitos().get_lista().row_data(0).unwrap().nome, "Alongar cedo");
 }
+
+#[test]
+fn a_pasta_do_diario_aparece_nos_ajustes_e_uma_invalida_avisa() {
+    let uso = Uso::novo();
+    uso.ir(Vista::Ajustes);
+    let ajustes = uso.app.principal.global::<Ajustes>();
+    assert_eq!(ajustes.get_pasta_do_diario(), "");
+
+    let pasta = std::env::temp_dir();
+    ajustes.invoke_pasta_escolhida(pasta.to_string_lossy().as_ref().into());
+    assert_eq!(ajustes.get_pasta_do_diario(), pasta.to_string_lossy().as_ref());
+    assert_eq!(uso.app.principal.get_erro(), "");
+
+    ajustes.invoke_pasta_escolhida(pasta.join("não existe").to_string_lossy().as_ref().into());
+    assert_eq!(ajustes.get_pasta_do_diario(), pasta.to_string_lossy().as_ref());
+    assert!(uso.app.principal.get_erro().contains("não existe"));
+}

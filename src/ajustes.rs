@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use rusqlite::OptionalExtension;
 use serde::Serialize;
 
@@ -9,6 +11,8 @@ pub struct Ajustes {
     /// Verdadeiro só quando o Windows vai mesmo abrir o Foco: desativado no Gerenciador de Tarefas, é falso.
     pub iniciar_com_windows: bool,
     pub resumo_no_obsidian: bool,
+    /// Onde ficam as notas de cada dia. Nula sem cofre e sem nenhuma escolhida.
+    pub pasta_do_diario: Option<PathBuf>,
 }
 
 const LIGADO: &str = "ligado";
@@ -20,6 +24,7 @@ impl Foco {
         Ok(Ajustes {
             iniciar_com_windows: self.ajuste_ligado(INICIAR_COM_WINDOWS)? && no_windows,
             resumo_no_obsidian: self.resumo_no_obsidian()?,
+            pasta_do_diario: self.pasta_do_diario()?,
         })
     }
 

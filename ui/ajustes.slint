@@ -5,6 +5,7 @@ import { Clicavel, Icone, Interruptor, Rolagem } from "componentes.slint";
 component Linha inherits Clicavel {
     in property <string> titulo;
     in property <string> explicacao;
+    in property <TextWrap> quebra: word-wrap;
     descricao: root.titulo;
     accessible-description: root.explicacao;
     raio: 16px;
@@ -28,7 +29,7 @@ component Linha inherits Clicavel {
                 text: root.explicacao;
                 color: Tema.texto-suave;
                 font-size: 13px;
-                wrap: word-wrap;
+                wrap: root.quebra;
             }
         }
         VerticalLayout {
@@ -71,9 +72,17 @@ export component VistaAjustes inherits Rolagem {
     }
     Preferencia {
         titulo: "Resumo no Obsidian";
-        explicacao: "Quando o dia acaba, o Foco escreve um resumo no fim da nota do dia, na pasta Diário.";
+        explicacao: "Quando o dia acaba, o Foco escreve um resumo no fim da nota do dia.";
         ligada: Ajustes.resumo-no-obsidian;
         clicado => { Ajustes.alternar-resumo(); }
+    }
+    if Ajustes.resumo-no-obsidian: Linha {
+        titulo: "Pasta do diário";
+        explicacao: Ajustes.pasta-do-diario != "" ? Ajustes.pasta-do-diario : "Escolha onde ficam as notas de cada dia.";
+        // Um caminho comprido sem espaços empurraria o lápis para fora.
+        quebra: char-wrap;
+        clicado => { Ajustes.escolher-pasta(); }
+        Icone { desenho: Icones.lapis; cor: Tema.texto-suave; }
     }
     Porta {
         titulo: "Categorias";

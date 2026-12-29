@@ -104,6 +104,8 @@ pub enum Comando {
     DefinirInicioComWindows { ligado: bool },
     /// Nasce ligado. Ao religar, os dias em que ficou desligado não ganham resumo.
     DefinirResumoNoObsidian { ligado: bool },
+    /// A pasta em que ficam as notas de cada dia. Vale para os próximos resumos; os já gravados não mudam de lugar.
+    DefinirPastaDoDiario { pasta: PathBuf },
     /// Acrescenta à nota de cada dia já terminado, e ainda sem resumo, uma seção com os números dele.
     GravarResumos,
 }
@@ -154,6 +156,7 @@ pub enum Erro {
     NomeRepetido,
     CategoriaNaoEncontrada,
     PeriodoInvalido,
+    PastaNaoEncontrada(PathBuf),
     Inicializacao(windows::core::Error),
     Arquivo(std::io::Error),
     Obsidian { nota: PathBuf, erro: std::io::Error },
@@ -182,6 +185,7 @@ impl fmt::Display for Erro {
             Erro::NomeRepetido => write!(f, "Esse nome já existe na lista."),
             Erro::CategoriaNaoEncontrada => write!(f, "Esse app ou site não está na lista."),
             Erro::PeriodoInvalido => write!(f, "O período deve ter entre 1 e 366 dias."),
+            Erro::PastaNaoEncontrada(pasta) => write!(f, "Não encontrei a pasta {}.", pasta.display()),
             Erro::Inicializacao(erro) => {
                 write!(f, "O Windows não deixou mudar a inicialização: {}", erro.message())
             }
@@ -212,7 +216,7 @@ pub struct Foco {
     pub(crate) conn: Connection,
     /// Sem ela, a preferência só é guardada.
     pub(crate) inicializacao: Option<Inicializacao>,
-    /// A pasta do Obsidian. Sem ela, nenhum resumo é gravado.
+    /// A pasta do Obsidian, que vale até o usuário escolher a do diário.
     pub(crate) cofre: Option<PathBuf>,
     relogio: Box<dyn Fn() -> i64>,
 }
@@ -326,6 +330,9 @@ impl Foco {
             }
             Comando::DefinirResumoNoObsidian { ligado } => {
                 Resposta::Ajustes(self.definir_resumo_no_obsidian(ligado)?)
+            }
+            Comando::DefinirPastaDoDiario { pasta } => {
+                Resposta::Ajustes(self.definir_pasta_do_diario(&pasta)?)
             }
             Comando::GravarResumos => Resposta::ResumosGravados { dias: self.gravar_resumos()? },
         };

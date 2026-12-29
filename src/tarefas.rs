@@ -20,6 +20,12 @@ pub struct Tarefa {
     pub repeticao: Option<Repeticao>,
     /// Quando a tarefa que se repete, já concluída, volta para a lista.
     pub volta_em: Option<i64>,
+    /// Fora da lista de hoje. As subtarefas acompanham a principal.
+    pub depois: bool,
+    /// Quanto o usuário acha que ela vai levar.
+    pub estimado_min: Option<u32>,
+    /// Quanto já levou, com o das subtarefas junto. Na que se repete, só desde que voltou para a lista.
+    pub foco_ms: i64,
     pub subtarefas: Vec<Tarefa>,
 }
 
@@ -32,8 +38,9 @@ pub struct Filtro {
     pub texto: String,
 }
 
-const COLUNAS: &str =
-    "id, pai_id, titulo, criada_em, concluida_em, projeto_id, dias_da_semana, dia_do_mes, volta_em";
+const ESTIMATIVA_MAXIMA_MIN: u32 = 6_000;
+const COLUNAS: &str = "id, pai_id, titulo, criada_em, concluida_em, projeto_id, dias_da_semana, dia_do_mes,
+                       volta_em, depois, estimado_min";
 const ORDEM: &str = "concluida_em IS NOT NULL, posicao, rowid";
 /// Cada vez que uma tarefa principal foi concluída, mesmo que ela já tenha voltado para a lista.
 const CONCLUSOES: &str =
@@ -41,18 +48,23 @@ const CONCLUSOES: &str =
       UNION ALL SELECT tarefa_id, concluida_em FROM conclusoes)";
 
 impl Foco {
-    pub(crate) fn criar_tarefa(&self, titulo: &str, projeto_id: Option<&str>) -> Result<Tarefa, Erro> {
+    pub(crate) fn criar_tarefa(
+        &self,
+        titulo: &str,
+        projeto_id: Option<&str>,
+        depois: bool,
+    ) -> Result<Tarefa, Erro> {
         if let Some(projeto_id) = projeto_id {
             self.buscar_projeto(projeto_id)?;
         }
-        self.inserir_tarefa(titulo, None, projeto_id)
+        self.inserir_tarefa(titulo, None, projeto_id, depois)
     }
 
     pub(crate) fn criar_subtarefa(&self, pai_id: &str, titulo: &str) -> Result<Tarefa, Erro> {
         if self.buscar_tarefa(pai_id)?.pai_id.is_some() {
             return Err(Erro::SubtarefaAninhada);
         }
-        let subtarefa = self.inserir_tarefa(titulo, Some(pai_id), None)?;
+        let subtarefa = self.inserir_tarefa(titulo, Some(pai_id), None, false)?;
         self.reabrir_tarefa(pai_id)?;
         Ok(subtarefa)
     }
@@ -62,6 +74,7 @@ impl Foco {
         titulo: &str,
         pai_id: Option<&str>,
         projeto_id: Option<&str>,
+        depois: bool,
     ) -> Result<Tarefa, Erro> {
         let titulo = preenchido(titulo)?;
         let tarefa = Tarefa {
@@ -73,13 +86,16 @@ impl Foco {
             projeto_id: projeto_id.map(str::to_owned),
             repeticao: None,
             volta_em: None,
+            depois,
+            estimado_min: None,
+            foco_ms: 0,
             subtarefas: Vec::new(),
         };
         self.conn.execute(
-            "INSERT INTO tarefas (id, pai_id, titulo, criada_em, projeto_id, posicao)
-             VALUES (?1, ?2, ?3, ?4, ?5,
+            "INSERT INTO tarefas (id, pai_id, titulo, criada_em, projeto_id, depois, posicao)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6,
                      (SELECT coalesce(max(posicao) + 1, 0) FROM tarefas WHERE pai_id IS ?2))",
-            params![tarefa.id, tarefa.pai_id, tarefa.titulo, tarefa.criada_em, tarefa.projeto_id],
+            params![tarefa.id, tarefa.pai_id, tarefa.titulo, tarefa.criada_em, tarefa.projeto_id, depois],
         )?;
         Ok(tarefa)
     }
@@ -99,6 +115,7 @@ impl Foco {
         for raiz in &mut raizes {
             raiz.subtarefas = filhas.remove(&raiz.id).unwrap_or_default();
         }
+        self.somar_foco(&mut raizes, None)?;
 
         if filtro.projeto_id.is_some() {
             raizes.retain(|tarefa| tarefa.projeto_id == filtro.projeto_id);
@@ -122,7 +139,54 @@ impl Foco {
             .conn
             .prepare_cached(&format!("SELECT {COLUNAS} FROM tarefas WHERE pai_id = ?1 ORDER BY {ORDEM}"))?;
         tarefa.subtarefas = consulta.query_map([id], ler_tarefa)?.collect::<Result<_, _>>()?;
+        self.somar_foco(std::slice::from_mut(&mut tarefa), Some(id))?;
         Ok(tarefa)
+    }
+
+    /// Preenche `foco_ms`. Com `id`, só procura o tempo dessa tarefa e das subtarefas dela.
+    fn somar_foco(&self, tarefas: &mut [Tarefa], id: Option<&str>) -> Result<(), Erro> {
+        let mut consulta = self.conn.prepare_cached(
+            "SELECT t.id, sum(max(coalesce(encerrada_em, pausada_em, ?1) - iniciada_em - pausado_ms, 0)
+                              - (SELECT coalesce(sum(a.encerrada_em - a.iniciada_em), 0) FROM atividades a
+                                 WHERE a.sessao_id = s.id AND a.categoria = 'distracao'))
+             FROM tarefas t JOIN sessoes s ON s.tarefa_id = t.id
+             WHERE tipo NOT IN ('descanso', 'automatica') AND (?2 IS NULL OR t.id = ?2 OR t.pai_id = ?2)
+               AND iniciada_em >= (SELECT coalesce(max(concluida_em), 0) FROM conclusoes
+                                   WHERE tarefa_id = coalesce(t.pai_id, t.id))
+             GROUP BY t.id",
+        )?;
+        let focos: HashMap<String, i64> = consulta
+            .query_map(params![self.agora(), id], |linha| Ok((linha.get(0)?, linha.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        let foco = |tarefa: &Tarefa| focos.get(&tarefa.id).copied().unwrap_or(0).max(0);
+        for tarefa in tarefas {
+            for sub in &mut tarefa.subtarefas {
+                sub.foco_ms = foco(sub);
+            }
+            tarefa.foco_ms = foco(tarefa) + tarefa.subtarefas.iter().map(|sub| sub.foco_ms).sum::<i64>();
+        }
+        Ok(())
+    }
+
+    /// Vai para o fim da outra lista.
+    pub(crate) fn definir_depois(&self, id: &str, depois: bool) -> Result<Tarefa, Erro> {
+        self.exigir_tarefa_principal(id)?;
+        self.conn.execute(
+            "UPDATE tarefas SET depois = ?2,
+                    posicao = (SELECT max(posicao) + 1 FROM tarefas WHERE pai_id IS NULL)
+             WHERE id = ?1 AND depois <> ?2",
+            params![id, depois],
+        )?;
+        self.buscar_tarefa(id)
+    }
+
+    pub(crate) fn definir_estimativa(&self, id: &str, minutos: Option<u32>) -> Result<Tarefa, Erro> {
+        self.exigir_tarefa_principal(id)?;
+        if minutos.is_some_and(|minutos| !(1..=ESTIMATIVA_MAXIMA_MIN).contains(&minutos)) {
+            return Err(Erro::EstimativaInvalida);
+        }
+        self.conn.execute("UPDATE tarefas SET estimado_min = ?2 WHERE id = ?1", params![id, minutos])?;
+        self.buscar_tarefa(id)
     }
 
     pub(crate) fn exigir_tarefa_principal(&self, id: &str) -> Result<(), Erro> {
@@ -198,8 +262,53 @@ impl Foco {
     pub(crate) fn excluir_tarefa(&self, id: &str) -> Result<(), Erro> {
         self.buscar_tarefa(id)?;
         self.encerrar_sessao_da_tarefa(id)?;
+        for guardar in [
+            "INSERT INTO lotes SELECT id, (SELECT coalesce(max(lote), 0) + 1 FROM lotes) FROM tarefas
+             WHERE id = ?1 OR pai_id = ?1",
+            "INSERT INTO tarefas_excluidas SELECT * FROM tarefas WHERE id = ?1 OR pai_id = ?1",
+            "INSERT INTO conclusoes_excluidas SELECT * FROM conclusoes WHERE tarefa_id = ?1",
+            "INSERT INTO sessoes_soltas SELECT sessoes.id, tarefa_id FROM sessoes
+             JOIN tarefas ON tarefas.id = tarefa_id WHERE tarefas.id = ?1 OR pai_id = ?1",
+        ] {
+            self.conn.execute(guardar, [id])?;
+        }
         self.conn.execute("DELETE FROM tarefas WHERE id = ?1", [id])?;
         Ok(())
+    }
+
+    /// Traz de volta a última excluída, com as subtarefas, o histórico e o lugar na lista.
+    pub(crate) fn desfazer_exclusao(&self) -> Result<Tarefa, Erro> {
+        let id: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT id FROM tarefas_excluidas JOIN lotes ON tarefa_id = id
+                 WHERE lote = (SELECT max(lote) FROM lotes)
+                 ORDER BY pai_id IN (SELECT tarefa_id FROM lotes WHERE lote = (SELECT max(lote) FROM lotes))
+                 LIMIT 1",
+                [],
+                |linha| linha.get(0),
+            )
+            .optional()?;
+        let id = id.ok_or(Erro::NadaParaDesfazer)?;
+        // O projeto pode ter sido excluído nesse meio-tempo, e a tarefa principal, concluída.
+        self.conn.execute_batch(
+            "UPDATE tarefas_excluidas SET projeto_id = NULL
+                 WHERE projeto_id NOT IN (SELECT id FROM projetos);
+             INSERT INTO tarefas SELECT * FROM tarefas_excluidas
+                 WHERE id IN (SELECT tarefa_id FROM lotes WHERE lote = (SELECT max(lote) FROM lotes))
+                 ORDER BY pai_id IS NOT NULL;
+             UPDATE tarefas SET concluida_em = (SELECT concluida_em FROM tarefas pai WHERE pai.id = tarefas.pai_id)
+                 WHERE concluida_em IS NULL AND id IN (SELECT tarefa_id FROM lotes);
+             INSERT INTO conclusoes SELECT * FROM conclusoes_excluidas
+                 WHERE tarefa_id IN (SELECT id FROM tarefas);
+             UPDATE sessoes SET tarefa_id = solta.tarefa_id FROM sessoes_soltas AS solta
+                 WHERE sessoes.id = solta.sessao_id AND solta.tarefa_id IN (SELECT id FROM tarefas);
+             DELETE FROM tarefas_excluidas WHERE id IN (SELECT id FROM tarefas);
+             DELETE FROM conclusoes_excluidas WHERE tarefa_id IN (SELECT id FROM tarefas);
+             DELETE FROM sessoes_soltas WHERE tarefa_id IN (SELECT id FROM tarefas);
+             DELETE FROM lotes WHERE tarefa_id IN (SELECT id FROM tarefas);",
+        )?;
+        self.buscar_tarefa(&id)
     }
 }
 
@@ -220,6 +329,9 @@ fn ler_tarefa(linha: &Row<'_>) -> rusqlite::Result<Tarefa> {
         projeto_id: linha.get("projeto_id")?,
         repeticao: Repeticao::ler(linha)?,
         volta_em: linha.get("volta_em")?,
+        depois: linha.get("depois")?,
+        estimado_min: linha.get("estimado_min")?,
+        foco_ms: 0,
         subtarefas: Vec::new(),
     })
 }

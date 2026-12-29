@@ -1,0 +1,146 @@
+import { Tema, Icones } from "tema.slint";
+import { Timer, Fase } from "estado.slint";
+import { BotaoIcone, BotoesDoFim, Cores } from "componentes.slint";
+
+component Anel inherits Rectangle {
+    // Um arco de volta inteira começa e termina no mesmo ponto, e não seria desenhado.
+    property <float> parte: Timer.estado.segmentos == 0 ? 0
+        : Math.clamp(Timer.estado.preenchidos / Timer.estado.segmentos, 0.001, 0.999);
+    width: 20px;
+    height: 20px;
+    border-radius: 10px;
+    border-width: 3px;
+    border-color: Tema.borda;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        stroke: Cores.timer;
+        stroke-width: 3px;
+        stroke-line-cap: round;
+        MoveTo { x: 10; y: 1.5; }
+        ArcTo {
+            x: 10 + 8.5 * Math.sin(root.parte * 360deg);
+            y: 10 - 8.5 * Math.cos(root.parte * 360deg);
+            radius-x: 8.5;
+            radius-y: 8.5;
+            large-arc: root.parte > 0.5;
+            sweep: true;
+        }
+    }
+}
+
+// Só o tempo e a tarefa; os botões aparecem com o mouse em cima ou quando o tempo acaba.
+export component JanelaPilula inherits Window {
+    property <bool> aberta: toque.has-hover || Timer.completa;
+    title: "Foco";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: Tema.fonte-texto;
+    width: 340px;
+    // Encolhida, a janela não pode cobrir os cliques do que está embaixo.
+    height: root.aberta ? 96px : 44px;
+
+    toque := TouchArea {
+        Rectangle {
+            border-radius: 22px;
+            background: black;
+            border-width: 1px;
+            border-color: Timer.completa ? Cores.timer : Tema.borda;
+            clip: true;
+
+            WindowMoveArea { }
+
+            HorizontalLayout {
+                y: 0px;
+                height: 44px;
+                padding-left: 14px;
+                padding-right: 18px;
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    Anel { }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 40px;
+                    text: Timer.titulo;
+                    color: Tema.texto;
+                    font-size: 13px;
+                    font-weight: 600;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                if !Timer.completa: Text {
+                    text: Timer.estado.minutos + ":" + Timer.estado.segundos;
+                    color: Cores.timer;
+                    font-family: Tema.fonte-titulo;
+                    font-size: 18px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.aberta: HorizontalLayout {
+                y: 44px;
+                height: 48px;
+                padding-bottom: 8px;
+                alignment: center;
+                spacing: 6px;
+                if Timer.completa: BotoesDoFim { }
+                if Timer.estado.fase == Fase.rodando: VerticalLayout {
+                    alignment: center;
+                    BotaoIcone {
+                        width: 44px;
+                        descricao: "Pausar";
+                        desenho: Icones.pausa;
+                        clicado => { Timer.pausar(); }
+                    }
+                }
+                if Timer.estado.fase == Fase.pausada: VerticalLayout {
+                    alignment: center;
+                    BotaoIcone {
+                        width: 44px;
+                        descricao: "Continuar";
+                        desenho: Icones.play;
+                        cheio: true;
+                        cor: Tema.foco;
+                        clicado => { Timer.retomar(); }
+                    }
+                }
+                if !Timer.completa: VerticalLayout {
+                    alignment: center;
+                    BotaoIcone {
+                        width: 44px;
+                        descricao: "Encerrar";
+                        desenho: Icones.parar;
+                        cheio: true;
+                        icone: 13px;
+                        clicado => { Timer.encerrar(); }
+                    }
+                }
+                if !Timer.completa && Timer.estado.tarefa-id != "": VerticalLayout {
+                    alignment: center;
+                    BotaoIcone {
+                        width: 44px;
+                        descricao: "Concluir tarefa";
+                        desenho: Icones.certo;
+                        cor-sobre: Tema.recompensa;
+                        clicado => { Timer.concluir-tarefa(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    BotaoIcone {
+                        width: Timer.completa ? 28px : 44px;
+                        descricao: "Sair do modo foco";
+                        desenho: Icones.expandir;
+                        clicado => { Timer.sair-do-modo-foco(); }
+                    }
+                }
+            }
+        }
+    }
+}

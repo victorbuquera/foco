@@ -8,7 +8,8 @@ export enum Classe { trabalho, distracao, neutro, ignorado }
 // Os campos que recebem o foco de longe, por um atalho ou por um botão de outra tela.
 export enum Destino { nenhum, nova-tarefa, nova-subtarefa, busca, novo-projeto, novo-habito }
 export enum Tecla {
-    cima, baixo, esquerda, direita, abrir, concluir, focar, subir, descer, excluir, nova-subtarefa, renomear
+    cima, baixo, esquerda, direita, abrir, concluir, focar, subir, descer, excluir, nova-subtarefa, renomear,
+    adiar
 }
 
 export struct ItemSubtarefa {
@@ -31,6 +32,13 @@ export struct ItemTarefa {
     dia-do-mes: int,
     // Como em "volta amanhã".
     volta: string,
+    // Fora da lista de hoje.
+    depois: bool,
+    // Como em "1h30". Vazio sem estimativa.
+    estimado: string,
+    // Como em "40min de 1h30", ou "previsto 1h30" enquanto ela não começou.
+    tempo: string,
+    passou-do-previsto: bool,
     feitas: int,
     subtarefas: [ItemSubtarefa],
 }
@@ -66,6 +74,12 @@ export struct EstadoTimer {
     voltas: int,
     descanso-min: int,
     pode-repetir: bool,
+    // Acabou porque a tarefa foi concluída no modo foco, e não porque o tempo passou.
+    concluida: bool,
+    // A tarefa continua por fazer.
+    mais-cinco: bool,
+    // O título da tarefa que vem depois. Vazio quando não há nenhuma.
+    proxima: string,
 }
 
 export global Timer {
@@ -76,9 +90,18 @@ export global Timer {
     callback concluir-tarefa();
     callback descansar();
     callback repetir();
+    callback mais-cinco();
+    callback ir-para-a-proxima();
     callback dispensar();
     callback entrar-no-modo-foco();
     callback sair-do-modo-foco();
+    out property <bool> completa: root.estado.fase == Fase.completa;
+    out property <bool> em-sessao-de-foco: root.estado.tipo != Tipo.descanso
+        && (root.estado.fase == Fase.rodando || root.estado.fase == Fase.pausada);
+    out property <string> titulo: root.completa
+        ? (root.estado.concluida ? "Tarefa concluída"
+            : root.estado.tipo == Tipo.descanso ? "Descanso terminado" : "Tempo completo")
+        : root.estado.tipo == Tipo.descanso ? "Descanso" : root.estado.tarefa;
 
     public function alternar-pausa() {
         if (root.estado.fase == Fase.rodando) {
@@ -121,6 +144,11 @@ export global Ajustes {
     in property <string> pasta-do-diario;
     callback escolher-pasta();
     callback pasta-escolhida(string);
+    // No modo foco, a pílula no lugar da barrinha.
+    in property <bool> pilula;
+    callback escolher-timer(bool);
+    // Outro programa já usa o atalho de anotar.
+    in property <bool> atalho-ocupado;
 }
 
 export global Teclado {
@@ -199,7 +227,7 @@ export global Projetos {
     // O id do projeto que filtra a lista de tarefas. Vazio quando aparecem todas.
     in property <string> filtro;
     in property <string> nome-do-filtro;
-    // Quantas tarefas há para fazer, com ou sem projeto.
+    // Quantas tarefas há para fazer hoje, com ou sem projeto.
     in property <int> pendentes;
     callback criar(string) -> bool;
     callback mudar-cor(string, int);

@@ -5,24 +5,26 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use foco::comandos::{
-    Categoria, Comando, Dia, Erro, Filtro, Foco, Painel, Resposta, Sessao, TipoSessao, Trecho,
+    Categoria, Comando, Continuacao, Dia, Erro, EstiloDoTimer, Filtro, Foco, Painel, Resposta, Sessao,
+    TipoSessao, Trecho,
 };
 use foco::icone;
-use foco::janela::{Janela, Observador};
+use foco::janela::{self, Janela, Observador};
 use foco::texto::{duracao_curta, horario, tempo_de_uso};
 use slint::{
     CloseRequestResponse, ComponentHandle, Global, Image, Model, PhysicalPosition, PlatformError,
     SharedPixelBuffer, SharedString, TimerMode, VecModel,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx, SetForegroundWindow,
-};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx};
 
+use crate::atalho;
 use crate::instancia::Instancia;
 use crate::lista::Hoje;
-use crate::lugar;
+use crate::lugar::{self, Ponto};
 use crate::painel::Quadro;
 use crate::pasta;
+use crate::presenca::Presenca;
 
 slint::include_modules!();
 
@@ -34,6 +36,7 @@ macro_rules! ouvir {
     }};
 }
 
+mod avisos;
 mod organizacao;
 mod tarefas;
 #[cfg(test)]
@@ -48,25 +51,34 @@ const ATUALIZACAO_DA_SEQUENCIA: Duration = Duration::from_secs(60);
 const VIRADA_DO_DIA: Duration = Duration::from_secs(30);
 const MINUTO_MS: i64 = 60_000;
 const HORA_MS: i64 = 60 * MINUTO_MS;
+const MAIS_MINUTOS: u32 = 5;
 /// Um intervalo menor que isto não se vê numa linha de uma hora.
 const EMENDA_MS: i64 = 30_000;
 const SEGMENTOS_MAXIMO: i64 = 30;
 const CANTOS: u32 = 4;
 const LADO_DO_ICONE: u32 = 64;
+/// Encolhida, em pixels lógicos.
+const TAMANHO_DA_PILULA: [f32; 2] = [340.0, 44.0];
 
 struct App {
     foco: Foco,
     instancia: Instancia,
     observador: Observador,
     principal: JanelaPrincipal,
+    /// No modo foco aparece uma destas duas, conforme o estilo.
     flutuante: JanelaFlutuante,
+    pilula: JanelaPilula,
+    estilo: Cell<EstiloDoTimer>,
+    aviso: JanelaAviso,
+    anotar: JanelaAnotar,
+    /// O programa que estava na frente quando o atalho de anotar foi apertado.
+    antes_de_anotar: Cell<HWND>,
     /// O painel com os números de hoje e dos últimos dias.
     quadro: Quadro,
     dias_do_quadro: Cell<u32>,
     bandeja: Bandeja,
-    /// Aberto junto com o Windows, sem janela.
-    na_bandeja: bool,
     pendentes: Rc<VecModel<ItemTarefa>>,
+    depois: Rc<VecModel<ItemTarefa>>,
     concluidas: Rc<VecModel<ItemTarefa>>,
     // Mantidos entre atualizações para a lista não ser recriada e o campo de subtarefa não perder o foco.
     subtarefas: RefCell<HashMap<String, Rc<VecModel<ItemSubtarefa>>>>,
@@ -90,9 +102,15 @@ struct App {
     nomes: Rc<VecModel<SharedString>>,
     /// Sessão vista em andamento; se ela terminar sozinha, a tela comemora.
     acompanhada: RefCell<Option<String>>,
+    /// A acompanhada acabou porque a tarefa foi concluída no modo foco.
+    concluida: Cell<bool>,
+    /// As tarefas de "+5 min" e de "Próxima".
+    continuacao: RefCell<Option<Continuacao>>,
+    presenca: Presenca,
     /// Última sessão de foco iniciada, para o botão de repetir.
     repetir: RefCell<Option<Comando>>,
     posicao_flutuante: Cell<Option<PhysicalPosition>>,
+    posicao_pilula: Cell<Option<PhysicalPosition>>,
     /// Cantos acesos no ícone que está na barra de tarefas.
     cantos_acesos: Cell<Option<u32>>,
     rastreando: Cell<Option<bool>>,
@@ -101,7 +119,8 @@ struct App {
 }
 
 pub fn rodar(foco: Foco, instancia: Instancia, na_bandeja: bool) -> Result<(), Box<dyn Error>> {
-    let app = App::novo(foco, instancia, na_bandeja)?;
+    let app = App::novo(foco, instancia)?;
+    app.ouvir_o_atalho();
     app.gravar_resumos();
 
     let _relogios = [
@@ -117,7 +136,12 @@ pub fn rodar(foco: Foco, instancia: Instancia, na_bandeja: bool) -> Result<(), B
         a_cada(&app, ATUALIZACAO_DA_SEQUENCIA, |app| Ok(app.atualizar_sequencia()?)),
         a_cada(&app, VIRADA_DO_DIA, |app| {
             app.gravar_resumos();
-            Ok(app.virar_o_dia()?)
+            app.virar_o_dia()?;
+            // O tempo real ao lado do previsto anda junto com a sessão.
+            if app.focando() && app.principal.window().is_visible() {
+                app.atualizar_tarefas()?;
+            }
+            Ok(())
         }),
     ];
 
@@ -136,18 +160,23 @@ pub fn rodar(foco: Foco, instancia: Instancia, na_bandeja: bool) -> Result<(), B
 }
 
 impl App {
-    fn novo(foco: Foco, instancia: Instancia, na_bandeja: bool) -> Result<Rc<Self>, Box<dyn Error>> {
+    fn novo(foco: Foco, instancia: Instancia) -> Result<Rc<Self>, Box<dyn Error>> {
         let app = Rc::new(App {
             foco,
             instancia,
             observador: Observador::novo(),
             principal: JanelaPrincipal::new()?,
             flutuante: JanelaFlutuante::new()?,
+            pilula: JanelaPilula::new()?,
+            estilo: Cell::default(),
+            aviso: JanelaAviso::new()?,
+            anotar: JanelaAnotar::new()?,
+            antes_de_anotar: Cell::default(),
             quadro: Quadro::novo()?,
             dias_do_quadro: Cell::new(7),
             bandeja: Bandeja::new()?,
-            na_bandeja,
             pendentes: Rc::default(),
+            depois: Rc::default(),
             concluidas: Rc::default(),
             subtarefas: RefCell::default(),
             todas: RefCell::default(),
@@ -165,8 +194,12 @@ impl App {
             categoria: Cell::new(Categoria::Trabalho),
             nomes: Rc::default(),
             acompanhada: RefCell::default(),
+            concluida: Cell::default(),
+            continuacao: RefCell::default(),
+            presenca: Presenca::nova(),
             repetir: RefCell::default(),
             posicao_flutuante: Cell::default(),
+            posicao_pilula: Cell::default(),
             cantos_acesos: Cell::default(),
             rastreando: Cell::default(),
             resumo_falhou: Cell::default(),
@@ -177,8 +210,12 @@ impl App {
         app.ligar_ajustes();
         app.ligar_quadro();
         app.ligar_janelas();
+        app.ligar_avisos();
         ligar_timer(&app, &app.principal);
         ligar_timer(&app, &app.flutuante);
+        ligar_timer(&app, &app.pilula);
+        ligar_timer(&app, &app.aviso);
+        app.atualizar_ajustes()?;
         app.virar_o_dia()?;
         app.atualizar_painel()?;
         Ok(app)
@@ -241,6 +278,10 @@ impl App {
                 app.gravar_resumos();
             }
         }));
+        ajustes.on_escolher_timer(ouvir!(self, |app, pilula| {
+            let estilo = if pilula { EstiloDoTimer::Pilula } else { EstiloDoTimer::Barrinha };
+            app.fazer(Comando::DefinirEstiloDoTimer { estilo });
+        }));
         ajustes.on_alternar_resumo(ao_chamar(self, |app| {
             let ligado = !app.principal.global::<Ajustes>().get_resumo_no_obsidian();
             app.fazer(Comando::DefinirResumoNoObsidian { ligado });
@@ -266,30 +307,25 @@ impl App {
         self.bandeja.on_abrir_painel(ao_chamar(self, abrir));
     }
 
+    /// Sem nenhuma janela, o app continua na bandeja: o aviso, o rastreio e o atalho precisam dele aberto.
     fn ligar_janelas(self: &Rc<Self>) {
         let app = Rc::downgrade(self);
         self.principal.window().on_close_requested(move || {
             if let Some(app) = app.upgrade() {
                 app.principal.global::<Edicao>().invoke_terminar();
-                app.sair_se_for_a_ultima(&[app.quadro.janela.window()]);
             }
             CloseRequestResponse::HideWindow
         });
-        let app = Rc::downgrade(self);
-        self.quadro.janela.window().on_close_requested(move || {
-            if let Some(app) = app.upgrade() {
-                app.sair_se_for_a_ultima(&[app.principal.window(), app.flutuante.window()]);
-            }
-            CloseRequestResponse::HideWindow
-        });
-        let app = Rc::downgrade(self);
-        self.flutuante.window().on_close_requested(move || {
-            if let Some(app) = app.upgrade() {
-                let resultado = app.sair_do_modo_foco();
-                app.mostrar_erro(resultado.err());
-            }
-            CloseRequestResponse::KeepWindowShown
-        });
+        for janela in [self.flutuante.window(), self.pilula.window()] {
+            let app = Rc::downgrade(self);
+            janela.on_close_requested(move || {
+                if let Some(app) = app.upgrade() {
+                    let resultado = app.sair_do_modo_foco();
+                    app.mostrar_erro(resultado.err());
+                }
+                CloseRequestResponse::KeepWindowShown
+            });
+        }
         // Se o próprio .slint mudasse `minimized`, o pedido se perderia: com o botão ainda se animando, o Slint
         // vê no Windows que a janela não está minimizada e desfaz a mudança antes de aplicar.
         self.flutuante.on_minimizar(ao_chamar(self, |app| app.flutuante.window().set_minimized(true)));
@@ -309,28 +345,40 @@ impl App {
         for Janela { programa, titulo, parado_ms } in self.observador.novas() {
             self.foco.executar(Comando::RegistrarJanela { programa, titulo, parado_ms })?;
         }
-        let janelas = [self.principal.window(), self.flutuante.window(), self.quadro.janela.window()];
-        if janelas.iter().any(|janela| janela.is_visible()) {
+        let janelas = [
+            self.principal.window(),
+            self.flutuante.window(),
+            self.pilula.window(),
+            self.quadro.janela.window(),
+        ];
+        // Com tudo fechado, ainda é preciso avisar que o tempo acabou.
+        if self.fase() != Fase::Ociosa || janelas.iter().any(|janela| janela.is_visible()) {
             self.atualizar_painel()?;
         }
+        self.cuidar_das_janelas_soltas()?;
         Ok(())
     }
 
-    /// Rastreando ou aberto junto com o Windows, o app continua na bandeja sem nenhuma janela.
-    fn sair_se_for_a_ultima(&self, outras: &[&slint::Window]) {
-        let continua = self.na_bandeja || self.rastreando.get() == Some(true);
-        if !continua && !outras.iter().any(|janela| janela.is_visible()) {
-            sair();
-        }
+    fn fase(&self) -> Fase {
+        self.principal.global::<Timer>().get_estado().fase
+    }
+
+    /// O tempo está correndo numa sessão de foco.
+    fn focando(&self) -> bool {
+        self.fase() == Fase::Rodando && self.principal.global::<Timer>().get_estado().tipo != Tipo::Descanso
     }
 
     /// Executa o comando, atualiza a tela e mostra o erro, se houver. Devolve se deu certo.
     fn fazer(&self, comando: Comando) -> bool {
         let resultado = self.foco.executar(comando);
         let sucesso = resultado.is_ok();
-        let resultado = resultado
-            // As tarefas mostram o nome do projeto e contam os dias a partir de hoje.
-            .and_then(|_| self.atualizar_registro())
+        self.mostrar_erro(resultado.and_then(|_| self.atualizar_tudo()).err());
+        sucesso
+    }
+
+    fn atualizar_tudo(&self) -> Result<(), Erro> {
+        // As tarefas mostram o nome do projeto e contam os dias a partir de hoje.
+        self.atualizar_registro()
             .and_then(|_| self.atualizar_projetos())
             .and_then(|_| self.atualizar_tarefas())
             .and_then(|_| self.atualizar_habitos())
@@ -338,9 +386,7 @@ impl App {
             .and_then(|_| self.atualizar_categorias())
             .and_then(|_| self.atualizar_ajustes())
             .and_then(|_| self.atualizar_quadro())
-            .and_then(|_| self.atualizar_sequencia());
-        self.mostrar_erro(resultado.err());
-        sucesso
+            .and_then(|_| self.atualizar_sequencia())
     }
 
     fn mostrar_erro(&self, erro: Option<impl ToString>) {
@@ -357,6 +403,22 @@ impl App {
         }
     }
 
+    /// Um bloco curto na mesma tarefa. Não muda o que "Focar de novo" faz.
+    fn mais_cinco(&self) {
+        let tarefa_id = self.continuacao.borrow().as_ref().and_then(|depois| depois.mesma_tarefa.clone());
+        if let Some(tarefa_id) = tarefa_id {
+            self.encerrar_aberta();
+            self.fazer(Comando::IniciarBloco { tarefa_id, minutos: MAIS_MINUTOS });
+        }
+    }
+
+    fn ir_para_a_proxima(&self) {
+        let proxima = self.continuacao.borrow().as_ref().and_then(|depois| depois.proxima.clone());
+        if let Some(proxima) = proxima {
+            self.focar_na_tarefa(proxima.id.into());
+        }
+    }
+
     fn encerrar_aberta(&self) {
         self.acompanhada.take();
         match self.foco.executar(Comando::EncerrarSessao) {
@@ -370,6 +432,7 @@ impl App {
             unreachable!("ConsultarPainel sempre devolve Painel");
         };
         let estado = self.estado_do_timer(&painel);
+        self.continuacao.replace(painel.depois_da_sessao);
         self.principal.set_pomodoros_hoje(painel.pomodoros_hoje as i32);
         self.principal.set_concluidas_hoje(painel.concluidas_hoje as i32);
         self.principal.set_foco_hoje(duracao_curta(painel.foco_hoje_ms).into());
@@ -379,12 +442,17 @@ impl App {
         self.atualizar_icone(cantos_acesos(&estado));
 
         let ociosa = estado.fase == Fase::Ociosa;
+        let acabou = estado.fase == Fase::Completa && !estado.concluida;
         let flutuante = self.flutuante.global::<Timer>();
-        if estado.fase == Fase::Completa && flutuante.get_estado().fase != Fase::Completa {
+        let ja_sabia = flutuante.get_estado().fase == Fase::Completa;
+        flutuante.set_estado(estado.clone());
+        self.pilula.global::<Timer>().set_estado(estado.clone());
+        self.aviso.global::<Timer>().set_estado(estado);
+        if acabou && !ja_sabia {
             self.avisar_quem_minimizou();
+            self.avisar_o_fim();
         }
-        flutuante.set_estado(estado);
-        if ociosa && self.flutuante.window().is_visible() {
+        if ociosa && self.no_modo_foco() {
             let resultado = self.sair_do_modo_foco();
             self.mostrar_erro(resultado.err());
         }
@@ -455,6 +523,8 @@ impl App {
         na_tela.set_resumo_no_obsidian(ajustes.resumo_no_obsidian);
         let pasta = ajustes.pasta_do_diario.unwrap_or_default();
         na_tela.set_pasta_do_diario(pasta.to_string_lossy().as_ref().into());
+        na_tela.set_pilula(ajustes.estilo_do_timer == EstiloDoTimer::Pilula);
+        self.estilo.set(ajustes.estilo_do_timer);
         Ok(())
     }
 
@@ -515,19 +585,23 @@ impl App {
         let mut acompanhada = self.acompanhada.borrow_mut();
         let (sessao, fase) = if let Some(atual) = &painel.atual {
             *acompanhada = Some(atual.id.clone());
+            self.concluida.set(false);
             (atual, if atual.pausada { Fase::Pausada } else { Fase::Rodando })
         } else if let Some(ultima) = &painel.ultima
-            && ultima.completa
+            && (ultima.completa || self.concluida.get())
             && acompanhada.as_ref() == Some(&ultima.id)
         {
             (ultima, Fase::Completa)
         } else {
             *acompanhada = None;
+            self.concluida.set(false);
             return EstadoTimer::default();
         };
 
         let medida = medir(sessao);
         let em_foco = fase != Fase::Completa;
+        let depois = painel.depois_da_sessao.as_ref();
+        let mesma_tarefa = depois.is_some_and(|depois| depois.mesma_tarefa.is_some());
         EstadoTimer {
             fase,
             tipo: match sessao.tipo {
@@ -545,13 +619,19 @@ impl App {
             preenchidos: medida.preenchidos,
             voltas: medida.voltas as i32,
             descanso_min: painel.descanso_sugerido_min as i32,
-            pode_repetir: self.repetir.borrow().is_some(),
+            pode_repetir: mesma_tarefa && self.repetir.borrow().is_some(),
+            concluida: fase == Fase::Completa && self.concluida.get(),
+            mais_cinco: mesma_tarefa,
+            proxima: depois
+                .and_then(|depois| depois.proxima.as_ref())
+                .map(|proxima| proxima.titulo.as_str().into())
+                .unwrap_or_default(),
         }
     }
 
     /// Mostra a janela, esteja ela fechada, minimizada, atrás de outra ou no modo foco.
     fn abrir(&self) -> Result<(), PlatformError> {
-        if self.flutuante.window().is_visible() {
+        if self.no_modo_foco() {
             self.sair_do_modo_foco()?;
         }
         mostrar_na_frente(&self.principal)
@@ -564,8 +644,24 @@ impl App {
         Ok(self.atualizar_sequencia()?)
     }
 
+    fn no_modo_foco(&self) -> bool {
+        self.flutuante.window().is_visible() || self.pilula.window().is_visible()
+    }
+
     fn entrar_no_modo_foco(&self) -> Result<(), PlatformError> {
         self.principal.global::<Edicao>().invoke_terminar();
+        if self.estilo.get() == EstiloDoTimer::Pilula {
+            let pilula = self.pilula.window();
+            match self.posicao_pilula.get() {
+                Some(posicao) => pilula.set_position(posicao),
+                None => {
+                    let perto_de = lugar::identificador(self.principal.window());
+                    lugar::colocar(pilula, perto_de, Ponto::Alto, TAMANHO_DA_PILULA);
+                }
+            }
+            lugar::mostrar_sem_ativar(&self.pilula)?;
+            return self.principal.hide();
+        }
         let flutuante = self.flutuante.window();
         let posicao = self.posicao_flutuante.get().or_else(|| posicao_na_tela(&self.principal));
         // Escondida enquanto estava minimizada, ela volta sozinha para onde o usuário a deixou.
@@ -580,10 +676,13 @@ impl App {
     }
 
     fn sair_do_modo_foco(&self) -> Result<(), PlatformError> {
-        if let Some(posicao) = posicao_na_tela(&self.flutuante) {
+        if self.pilula.window().is_visible() {
+            self.posicao_pilula.set(Some(self.pilula.window().position()));
+        } else if let Some(posicao) = posicao_na_tela(&self.flutuante) {
             self.posicao_flutuante.set(Some(posicao));
         }
         self.principal.show()?;
+        self.pilula.hide()?;
         self.flutuante.hide()
     }
 }
@@ -611,8 +710,7 @@ fn mostrar_na_frente(janela: &impl ComponentHandle) -> Result<(), PlatformError>
     let janela = janela.window();
     janela.set_minimized(false);
     if let Some(janela) = lugar::identificador(janela) {
-        // Se o Windows negar, o botão da barra de tarefas pisca.
-        let _ = unsafe { SetForegroundWindow(janela) };
+        lugar::trazer_para_a_frente(janela);
     }
     Ok(())
 }
@@ -625,7 +723,8 @@ fn sair() {
 fn a_cada(app: &Rc<App>, intervalo: Duration, acao: fn(&App) -> Result<(), Box<dyn Error>>) -> slint::Timer {
     let relogio = slint::Timer::default();
     relogio.start(TimerMode::Repeated, intervalo, ao_chamar(app, move |app| {
-        if let Err(erro) = acao(app) {
+        // Antes de tudo: quando o computador acorda, qualquer consulta daria por completa a sessão que venceu.
+        if let Err(erro) = app.conferir_ausencia().map_err(Into::into).and_then(|_| acao(app)) {
             app.mostrar_erro(Some(erro));
         }
     }));
@@ -659,8 +758,12 @@ where
     }));
     timer.on_concluir_tarefa(ao_chamar(app, |app| {
         let id = app.principal.global::<Tarefas>().get_em_foco().into();
+        // No modo foco, o timer fica na tela para oferecer a próxima.
+        app.concluida.set(app.no_modo_foco());
         app.fazer(Comando::ConcluirTarefa { id });
     }));
+    timer.on_mais_cinco(ao_chamar(app, App::mais_cinco));
+    timer.on_ir_para_a_proxima(ao_chamar(app, App::ir_para_a_proxima));
     timer.on_descansar(ao_chamar(app, |app| {
         app.encerrar_aberta();
         app.fazer(Comando::IniciarDescanso);

@@ -1,0 +1,81 @@
+import { Tema } from "tema.slint";
+import { BotaoTexto, LinhaDeTexto } from "componentes.slint";
+
+// Aberta de qualquer programa pelo atalho global.
+export component JanelaAnotar inherits Window {
+    // Outra thread avisa por aqui que o atalho foi apertado.
+    callback chamada();
+    // O segundo é verdadeiro quando a tarefa fica para depois.
+    callback anotar(string, bool);
+    callback fechar();
+    in-out property <string> texto <=> campo.texto;
+    title: "Anotar no Foco";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: Tema.fonte-texto;
+    width: 520px;
+    height: 104px;
+    forward-focus: campo;
+
+    public function preparar() {
+        campo.focus();
+        campo.selecionar-tudo();
+    }
+
+    Rectangle {
+        border-radius: 14px;
+        background: Tema.fundo;
+        border-width: 1.5px;
+        border-color: Tema.foco;
+
+        VerticalLayout {
+            padding: 16px;
+            padding-bottom: 8px;
+            spacing: 6px;
+            Rectangle {
+                vertical-stretch: 1;
+                Text {
+                    x: 0px;
+                    visible: campo.vazia;
+                    text: "Anotar uma tarefa";
+                    color: Tema.texto-suave;
+                    font-size: 18px;
+                }
+                campo := LinhaDeTexto {
+                    width: 100%;
+                    height: 100%;
+                    tamanho-fonte: 18px;
+                    descricao: "Anotar uma tarefa";
+                    aceita => { root.anotar(self.texto, false); }
+                    tecla(evento) => {
+                        if (evento.text == Key.Escape) {
+                            root.fechar();
+                            return accept;
+                        }
+                        if (evento.text == Key.Return && evento.modifiers.control) {
+                            root.anotar(self.texto, true);
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                BotaoTexto {
+                    texto: "Enter: para hoje";
+                    clicado => { root.anotar(campo.texto, false); }
+                }
+                BotaoTexto {
+                    texto: "Ctrl+Enter: para depois";
+                    clicado => { root.anotar(campo.texto, true); }
+                }
+                BotaoTexto {
+                    texto: "Esc: fechar";
+                    clicado => { root.fechar(); }
+                }
+            }
+        }
+    }
+}

@@ -1,9 +1,9 @@
 import { Palette } from "std-widgets.slint";
 import { Tema, Icones } from "tema.slint";
 import {
-    Registro, Vista, Navegacao, Teclado, Tecla, Destino, Edicao, Timer, Fase
+    Registro, Vista, Navegacao, Teclado, Tecla, Destino, Edicao, Timer as Sessao, Fase
 } from "estado.slint";
-import { BotaoIcone, Clicavel, Escopo, Icone } from "componentes.slint";
+import { BotaoIcone, BotaoTexto, Clicavel, Escopo, Icone } from "componentes.slint";
 import { Tarefas } from "tarefas.slint";
 import { VistaHoje } from "hoje.slint";
 import { VistaRegistro, VistaCategorias } from "registro.slint";
@@ -62,6 +62,52 @@ component BotaoPainel inherits Clicavel {
             font-size: 14px;
             font-weight: 600;
             vertical-alignment: center;
+        }
+    }
+}
+
+component AvisoDeExclusao inherits Rectangle {
+    property <int> exclusoes: Tarefas.exclusoes;
+    changed exclusoes => { relogio.restart(); }
+    height: 48px;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Tema.neutro;
+    background: Tema.superficie-alta;
+    // Os cliques não passam para a lista que está embaixo.
+    TouchArea { }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 8px;
+        spacing: 8px;
+        Text {
+            horizontal-stretch: 1;
+            min-width: 40px;
+            text: "Excluída: " + Tarefas.excluida;
+            color: Tema.texto;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            BotaoTexto {
+                texto: "Desfazer";
+                descricao: "Desfazer a exclusão";
+                cor: Tema.foco;
+                tamanho-fonte: 13px;
+                clicado => { Tarefas.desfazer-exclusao(); }
+            }
+        }
+    }
+    relogio := Timer {
+        interval: 10s;
+        running: true;
+        triggered => {
+            if (Teclado.num-botao) {
+                Teclado.recolher();
+            }
+            Tarefas.excluida = "";
         }
     }
 }
@@ -154,17 +200,17 @@ export component JanelaPrincipal inherits Window {
         KeyBinding {
             keys: @keys(Control + P);
             enabled: !raiz.repetindo;
-            activated => { Timer.alternar-pausa(); }
+            activated => { Sessao.alternar-pausa(); }
         }
         KeyBinding {
             keys: @keys(Control + E);
             enabled: !raiz.repetindo;
-            activated => { Timer.terminar(); }
+            activated => { Sessao.terminar(); }
         }
         KeyBinding {
             keys: @keys(Control + M);
-            enabled: !raiz.repetindo && (Timer.estado.fase == Fase.rodando || Timer.estado.fase == Fase.pausada);
-            activated => { Timer.entrar-no-modo-foco(); }
+            enabled: !raiz.repetindo && (Sessao.estado.fase == Fase.rodando || Sessao.estado.fase == Fase.pausada);
+            activated => { Sessao.entrar-no-modo-foco(); }
         }
         KeyBinding {
             keys: @keys(Control + Shift + N);
@@ -195,6 +241,16 @@ export component JanelaPrincipal inherits Window {
             keys: @keys(Shift + Delete);
             enabled: !raiz.repetindo && root.lista-ativa;
             activated => { Tarefas.teclar(Tecla.excluir); }
+        }
+        KeyBinding {
+            keys: @keys(Control + Z);
+            enabled: !raiz.repetindo && root.vista == Vista.hoje;
+            activated => { Tarefas.desfazer-exclusao(); }
+        }
+        KeyBinding {
+            keys: @keys(Control + D);
+            enabled: !raiz.repetindo && root.lista-ativa;
+            activated => { Tarefas.teclar(Tecla.adiar); }
         }
         KeyBinding {
             keys: @keys(Alt + UpArrow);
@@ -285,6 +341,12 @@ export component JanelaPrincipal inherits Window {
             if root.vista == Vista.projetos: VistaProjetos { }
             if root.vista == Vista.habitos: VistaHabitos { }
             if root.vista == Vista.atalhos: VistaAtalhos { }
+        }
+
+        if Tarefas.excluida != "" && root.vista == Vista.hoje: AvisoDeExclusao {
+            x: 16px;
+            y: parent.height - self.height - 16px;
+            width: parent.width - 32px;
         }
     }
 }

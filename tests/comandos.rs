@@ -2,7 +2,7 @@ use foco::comandos::{Comando, Erro, Filtro, Foco, Resposta, Tarefa};
 use serde_json::json;
 
 fn criar(foco: &Foco, titulo: &str) -> Tarefa {
-    match foco.executar(Comando::CriarTarefa { titulo: titulo.into(), projeto_id: None }) {
+    match foco.executar(Comando::CriarTarefa { titulo: titulo.into(), projeto_id: None, depois: false }) {
         Ok(Resposta::TarefaCriada(tarefa)) => tarefa,
         outra => panic!("resposta inesperada: {outra:?}"),
     }
@@ -38,7 +38,7 @@ fn remove_espacos_em_volta_do_titulo() {
 #[test]
 fn recusa_titulo_em_branco() {
     let foco = Foco::em_memoria().unwrap();
-    let resultado = foco.executar(Comando::CriarTarefa { titulo: "   ".into(), projeto_id: None });
+    let resultado = foco.executar(Comando::CriarTarefa { titulo: "   ".into(), projeto_id: None, depois: false });
     assert!(matches!(resultado, Err(Erro::TituloVazio)));
     assert!(listar(&foco).is_empty());
 }

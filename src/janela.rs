@@ -150,7 +150,8 @@ fn nome_acessivel(janela: HWND) -> Option<String> {
     }
 }
 
-fn parado_ms() -> i64 {
+/// Há quanto tempo o mouse e o teclado estão parados.
+pub fn parado_ms() -> i64 {
     let mut ultima = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
     if !unsafe { GetLastInputInfo(&mut ultima) }.as_bool() {
         return 0;

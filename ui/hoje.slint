@@ -110,11 +110,41 @@ component Vazio inherits VerticalLayout {
     }
 }
 
+// Abre e fecha uma parte da lista.
+component Divisa inherits Clicavel {
+    in property <string> texto;
+    in property <bool> aberta;
+    height: 36px;
+    HorizontalLayout {
+        padding-left: 8px;
+        spacing: 8px;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            Icone {
+                desenho: Icones.abrir;
+                cor: Tema.texto-suave;
+                tamanho: 14px;
+                transform-rotation: root.aberta ? 0deg : -90deg;
+                animate transform-rotation { duration: 160ms; }
+            }
+        }
+        Text {
+            text: root.texto;
+            color: Tema.texto-suave;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+    }
+}
+
 export component VistaHoje inherits VerticalLayout {
     in property <string> foco-hoje;
     in property <int> pomodoros-hoje;
     in property <int> concluidas-hoje;
     property <int> total-hoje: root.concluidas-hoje + Projetos.pendentes;
+    property <bool> depois-a-vista: Tarefas.mostrar-depois || Tarefas.busca != "";
+    property <bool> nada-em-hoje: Tarefas.pendentes.length == 0 && (Tarefas.busca == "" || Tarefas.depois.length == 0);
     property <bool> concluidas-a-vista: Tarefas.mostrar-concluidas || Tarefas.busca != "";
     function descer-para-a-lista() {
         Tarefas.escolhida = "";
@@ -174,7 +204,7 @@ export component VistaHoje inherits VerticalLayout {
         acima: 2px;
         entre: 8px;
 
-        if Habitos.lista.length > 0: HorizontalLayout {
+        if Habitos.lista.length > 0 && !Timer.em-sessao-de-foco: HorizontalLayout {
             spacing: 4px;
             Etiquetas {
                 for habito in Habitos.lista: EtiquetaHabito { habito: habito; }
@@ -186,7 +216,7 @@ export component VistaHoje inherits VerticalLayout {
             }
         }
 
-        HorizontalLayout {
+        if !Timer.em-sessao-de-foco: HorizontalLayout {
             spacing: 4px;
             Etiquetas {
                 if Projetos.lista.length > 0: Etiqueta {
@@ -266,18 +296,18 @@ export component VistaHoje inherits VerticalLayout {
             }
         }
 
-        if Tarefas.pendentes.length == 0 && Tarefas.busca != "": Vazio {
+        if root.nada-em-hoje && Tarefas.busca != "": Vazio {
             titulo: Tarefas.concluidas.length == 0 ? "Nada encontrado" : "Só entre as concluídas";
         }
         if Tarefas.pendentes.length == 0 && Tarefas.busca == "" && Projetos.filtro != "": Vazio {
-            festa: Tarefas.concluidas.length > 0;
-            titulo: (self.festa ? "Tudo feito em " : "Nenhuma tarefa em ") + Projetos.nome-do-filtro;
+            festa: Tarefas.concluidas.length > 0 && Tarefas.depois.length == 0;
+            titulo: (self.festa ? "Tudo feito em " : Tarefas.depois.length > 0 ? "Nada para hoje em " : "Nenhuma tarefa em ") + Projetos.nome-do-filtro;
             texto: self.festa ? "" : "O que você escrever acima já entra neste projeto.";
         }
         if Tarefas.pendentes.length == 0 && Tarefas.busca == "" && Projetos.filtro == "": Vazio {
             festa: root.concluidas-hoje > 0;
-            titulo: self.festa ? "Lista zerada" : "Nenhuma tarefa ainda";
-            texto: self.festa ? "Você fez tudo o que planejou." : "Escreva a primeira acima e aperte o play para focar nela.";
+            titulo: self.festa ? "Lista zerada" : Tarefas.depois.length > 0 ? "Nada para hoje" : "Nenhuma tarefa ainda";
+            texto: self.festa ? "Você fez tudo o que planejou para hoje." : Tarefas.depois.length > 0 ? "Traga de Depois o que você quer fazer hoje." : "Escreva a primeira acima e aperte o play para focar nela.";
         }
 
         for tarefa[i] in Tarefas.pendentes: CartaoTarefa {
@@ -286,33 +316,33 @@ export component VistaHoje inherits VerticalLayout {
             total: Tarefas.pendentes.length;
         }
 
-        if Tarefas.concluidas.length > 0: Clicavel {
-            height: 36px;
+        if Tarefas.depois.length > 0: Divisa {
+            texto: "Depois (\{Tarefas.depois.length})";
+            descricao: "Mostrar as de depois";
+            aberta: root.depois-a-vista;
+            clicado => {
+                Teclado.recolher();
+                Tarefas.mostrar-depois = !Tarefas.mostrar-depois;
+            }
+        }
+        if root.depois-a-vista: VerticalLayout {
+            spacing: 8px;
+            for tarefa[i] in Tarefas.depois: CartaoTarefa {
+                tarefa: tarefa;
+                // As duas listas não trocam cartões arrastados.
+                pai: "depois";
+                indice: i;
+                total: Tarefas.depois.length;
+            }
+        }
+
+        if Tarefas.concluidas.length > 0: Divisa {
+            texto: "Concluídas (\{Tarefas.concluidas.length})";
             descricao: "Mostrar concluídas";
+            aberta: root.concluidas-a-vista;
             clicado => {
                 Teclado.recolher();
                 Tarefas.mostrar-concluidas = !Tarefas.mostrar-concluidas;
-            }
-            HorizontalLayout {
-                padding-left: 8px;
-                spacing: 8px;
-                alignment: start;
-                VerticalLayout {
-                    alignment: center;
-                    Icone {
-                        desenho: Icones.abrir;
-                        cor: Tema.texto-suave;
-                        tamanho: 14px;
-                        transform-rotation: root.concluidas-a-vista ? 0deg : -90deg;
-                        animate transform-rotation { duration: 160ms; }
-                    }
-                }
-                Text {
-                    text: "Concluídas (\{Tarefas.concluidas.length})";
-                    color: Tema.texto-suave;
-                    font-size: 13px;
-                    vertical-alignment: center;
-                }
             }
         }
         if root.concluidas-a-vista: VerticalLayout {

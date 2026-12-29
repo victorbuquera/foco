@@ -596,6 +596,37 @@ export component BarraEnergia inherits Rectangle {
     }
 }
 
+// O que dá para fazer quando a sessão acaba, sem voltar à janela principal.
+export component BotoesDoFim inherits HorizontalLayout {
+    property <bool> descanso: Timer.estado.tipo == Tipo.descanso;
+    spacing: 6px;
+    if !root.descanso && Timer.estado.mais-cinco: Botao {
+        texto: "+5 min";
+        descricao: "Mais 5 minutos";
+        clicado => { Timer.mais-cinco(); }
+    }
+    if root.descanso && Timer.estado.pode-repetir: Botao {
+        texto: "Voltar ao foco";
+        cor: Tema.foco;
+        cor-texto: Tema.fundo;
+        clicado => { Timer.repetir(); }
+    }
+    if Timer.estado.proxima != "": Botao {
+        texto: "Próxima";
+        descricao: "Próxima tarefa: " + Timer.estado.proxima;
+        cor: root.descanso && Timer.estado.pode-repetir ? Tema.superficie-alta : Tema.foco;
+        cor-texto: root.descanso && Timer.estado.pode-repetir ? Tema.texto : Tema.fundo;
+        clicado => { Timer.ir-para-a-proxima(); }
+    }
+    if !root.descanso: Botao {
+        texto: "Descansar";
+        descricao: "Descansar \{Timer.estado.descanso-min} minutos";
+        cor: Tema.descanso;
+        cor-texto: Tema.fundo;
+        clicado => { Timer.descansar(); }
+    }
+}
+
 export component Relogio inherits HorizontalLayout {
     in property <length> tamanho: 64px;
     in property <color> cor: Tema.texto;

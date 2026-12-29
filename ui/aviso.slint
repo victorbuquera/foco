@@ -1,0 +1,71 @@
+import { Tema, Icones } from "tema.slint";
+import { Timer } from "estado.slint";
+import { Botao, BotaoIcone, BotoesDoFim, Cores } from "componentes.slint";
+
+// Fica por cima dos outros programas até alguém responder.
+export component JanelaAviso inherits Window {
+    // Como em "14:32". Vazia quando o aviso é o do fim do tempo.
+    in property <string> saida;
+    property <bool> ausencia: root.saida != "";
+    callback fechar();
+    title: "Aviso do Foco";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: Tema.fonte-texto;
+    width: 384px;
+    height: 140px;
+
+    Rectangle {
+        border-radius: 16px;
+        background: Tema.fundo;
+        border-width: 2px;
+        border-color: Cores.timer;
+
+        VerticalLayout {
+            padding: 16px;
+            padding-top: 12px;
+            HorizontalLayout {
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.ausencia ? "Timer pausado" : Timer.titulo;
+                    color: root.ausencia ? Tema.texto : Cores.timer;
+                    font-family: Tema.fonte-titulo;
+                    font-size: 20px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                BotaoIcone {
+                    descricao: "Fechar o aviso";
+                    desenho: Icones.fechar;
+                    clicado => { root.fechar(); }
+                }
+            }
+            Text {
+                vertical-stretch: 1;
+                text: root.ausencia ? "Você saiu às \{root.saida}. O tempo longe não conta."
+                    : Timer.estado.proxima != "" ? "A seguir: " + Timer.estado.proxima : Timer.estado.tarefa;
+                color: Tema.texto-suave;
+                font-size: 13px;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                if !root.ausencia: BotoesDoFim { }
+                if root.ausencia: Botao {
+                    texto: "Continuar";
+                    desenho: Icones.play;
+                    icone-cheio: true;
+                    cor: Tema.foco;
+                    cor-texto: Tema.fundo;
+                    clicado => { Timer.retomar(); }
+                }
+                if root.ausencia: Botao {
+                    texto: "Encerrar";
+                    clicado => { Timer.encerrar(); }
+                }
+            }
+        }
+    }
+}

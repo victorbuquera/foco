@@ -38,7 +38,7 @@ impl Foco {
     pub(crate) fn listar_projetos(&self) -> Result<Vec<Projeto>, Erro> {
         let mut consulta = self.conn.prepare_cached(
             "SELECT id, nome, cor,
-                    (SELECT count(*) FROM tarefas WHERE projeto_id = projetos.id AND concluida_em IS NULL)
+                    (SELECT count(*) FROM tarefas WHERE projeto_id = projetos.id AND concluida_em IS NULL AND NOT depois)
              FROM projetos",
         )?;
         let projetos = consulta.query_map([], |linha| {

@@ -5,7 +5,8 @@ use slint::{DataTransfer, ModelRc};
 
 use super::*;
 use crate::lista::{
-    alternar_dia, descrever_repeticao, descrever_volta, opcoes_de_repeticao, posicao_na_lista_toda, vizinho,
+    ESTIMATIVAS_MIN, alternar_dia, descrever_repeticao, descrever_tempo, descrever_volta, opcoes_de_estimativa,
+    opcoes_de_repeticao, posicao_na_lista_toda, vizinho,
 };
 
 /// Uma linha que as setas podem escolher.
@@ -24,7 +25,9 @@ impl App {
     pub(super) fn ligar_tarefas(self: &Rc<Self>) {
         let tarefas = self.principal.global::<Tarefas>();
         tarefas.set_pendentes(self.pendentes.clone().into());
+        tarefas.set_depois(self.depois.clone().into());
         tarefas.set_concluidas(self.concluidas.clone().into());
+        tarefas.set_estimativas(ModelRc::from(Rc::new(VecModel::from(opcoes_de_estimativa()))));
         tarefas.set_repeticoes(self.repeticoes.clone().into());
         self.principal.global::<Arrasto>().set_carga(DataTransfer::from(SharedString::from("tarefa")));
 
@@ -34,8 +37,15 @@ impl App {
         }));
         tarefas.on_alternar(ouvir!(self, |app, id, concluir| app.alternar(id, concluir)));
         tarefas.on_mover(ouvir!(self, |app, id, posicao| app.mover(id, posicao.max(0) as usize)));
-        tarefas.on_excluir(ouvir!(self, |app, id| {
-            app.fazer(Comando::ExcluirTarefa { id: id.into() });
+        tarefas.on_excluir(ouvir!(self, |app, id| app.excluir(id)));
+        tarefas.on_desfazer_exclusao(ao_chamar(self, App::desfazer_exclusao));
+        tarefas.on_adiar(ouvir!(self, |app, id, depois| {
+            app.fazer(Comando::DefinirDepois { tarefa_id: id.into(), depois });
+        }));
+        tarefas.on_escolher_estimativa(ouvir!(self, |app, id, indice| {
+            // A primeira opção é ficar sem.
+            let minutos = (indice as usize).checked_sub(1).map(|indice| ESTIMATIVAS_MIN[indice]);
+            app.fazer(Comando::DefinirEstimativa { tarefa_id: id.into(), minutos });
         }));
         tarefas.on_focar(ouvir!(self, |app, id| app.focar_na_tarefa(id)));
         tarefas.on_definir_projeto(ouvir!(self, |app, id, projeto_id| {
@@ -59,7 +69,7 @@ impl App {
     /// A tarefa nova tem de aparecer: entra no projeto que filtra a lista e desfaz a busca.
     fn criar_tarefa(&self, titulo: SharedString) -> bool {
         let projeto_id = self.filtro.borrow().projeto_id.clone();
-        let criada = self.fazer(Comando::CriarTarefa { titulo: titulo.into(), projeto_id });
+        let criada = self.fazer(Comando::CriarTarefa { titulo: titulo.into(), projeto_id, depois: false });
         let tarefas = self.principal.global::<Tarefas>();
         if criada && tarefas.get_buscando() {
             tarefas.set_buscando(false);
@@ -73,8 +83,47 @@ impl App {
         self.fazer(if concluir { Comando::ConcluirTarefa { id } } else { Comando::ReabrirTarefa { id } });
     }
 
+    fn excluir(&self, id: SharedString) {
+        let titulo = self.titulo(&id);
+        if self.fazer(Comando::ExcluirTarefa { id: id.into() }) {
+            let tarefas = self.principal.global::<Tarefas>();
+            tarefas.set_excluida(titulo);
+            tarefas.set_exclusoes(tarefas.get_exclusoes() + 1);
+        }
+    }
+
+    fn titulo(&self, id: &str) -> SharedString {
+        let tarefas = self.pendentes.iter().chain(self.depois.iter()).chain(self.concluidas.iter());
+        for tarefa in tarefas {
+            if tarefa.id == id {
+                return tarefa.titulo;
+            }
+            if let Some(sub) = tarefa.subtarefas.iter().find(|sub| sub.id == id) {
+                return sub.titulo;
+            }
+        }
+        SharedString::new()
+    }
+
+    fn desfazer_exclusao(&self) {
+        let volta = match self.foco.executar(Comando::DesfazerExclusao) {
+            Ok(Resposta::TarefaAtualizada(tarefa)) => tarefa,
+            Ok(_) | Err(Erro::NadaParaDesfazer) => return,
+            Err(erro) => return self.mostrar_erro(Some(erro)),
+        };
+        let tarefas = self.principal.global::<Tarefas>();
+        tarefas.set_excluida(SharedString::new());
+        tarefas.set_escolhida(volta.id.into());
+        if let Some(pai) = volta.pai_id {
+            tarefas.set_aberta(pai.into());
+        }
+        self.mostrar_erro(self.atualizar_tudo().err());
+    }
+
     fn mover(&self, id: SharedString, posicao: usize) {
-        let visiveis: Vec<_> = self.pendentes.iter().map(|tarefa| tarefa.id).collect();
+        let ids = |lista: &VecModel<ItemTarefa>| lista.iter().map(|tarefa| tarefa.id).collect::<Vec<_>>();
+        let (hoje, depois) = (ids(&self.pendentes), ids(&self.depois));
+        let visiveis = if depois.contains(&id) { depois } else { hoje };
         // As subtarefas não passam pelo filtro.
         let posicao = if visiveis.contains(&id) {
             posicao_na_lista_toda(&self.todas.borrow(), &visiveis, posicao)
@@ -84,7 +133,7 @@ impl App {
         self.fazer(Comando::MoverTarefa { id: id.into(), posicao });
     }
 
-    fn focar_na_tarefa(&self, id: SharedString) {
+    pub(super) fn focar_na_tarefa(&self, id: SharedString) {
         let escolha = self.principal.global::<Escolha>();
         let tarefa_id = id.into();
         self.focar(match escolha.get_tipo() {
@@ -145,7 +194,12 @@ impl App {
                 self.escolher_no_lugar(lugar);
             }
             (Tecla::Excluir, Some(linha)) => {
-                self.fazer(Comando::ExcluirTarefa { id: linha.id.into() });
+                self.excluir(linha.id);
+                self.escolher_no_lugar(lugar);
+            }
+            (Tecla::Adiar, Some(linha)) if !linha.concluida => {
+                let depois = !self.depois.iter().any(|tarefa| tarefa.id == linha.cartao);
+                self.fazer(Comando::DefinirDepois { tarefa_id: linha.cartao.into(), depois });
                 self.escolher_no_lugar(lugar);
             }
             (Tecla::Focar, Some(linha)) => self.focar_na_tarefa(linha.id),
@@ -162,17 +216,26 @@ impl App {
     /// O que está à vista na lista, de cima para baixo.
     fn linhas(&self) -> Vec<Linha> {
         let tarefas = self.principal.global::<Tarefas>();
-        let com_concluidas = tarefas.get_mostrar_concluidas() || !tarefas.get_busca().is_empty();
-        let concluidas = self.concluidas.iter().filter(|_| com_concluidas);
+        let buscando = !tarefas.get_busca().is_empty();
+        let listas = [
+            (&self.pendentes, true),
+            (&self.depois, tarefas.get_mostrar_depois() || buscando),
+            (&self.concluidas, tarefas.get_mostrar_concluidas() || buscando),
+        ];
+        let a_vista = listas.into_iter().filter(|(_, a_vista)| *a_vista);
+        let com_o_total = a_vista.flat_map(|(lista, _)| {
+            let total = lista.row_count();
+            lista.iter().enumerate().map(move |(indice, tarefa)| (indice, total, tarefa))
+        });
         let mut linhas = vec![];
-        for (indice, tarefa) in self.pendentes.iter().chain(concluidas).enumerate() {
+        for (indice, total, tarefa) in com_o_total {
             let cartao = tarefa.id.clone();
             linhas.push(Linha {
                 id: tarefa.id,
                 cartao: cartao.clone(),
                 concluida: tarefa.concluida,
                 indice,
-                irmas_pendentes: self.pendentes.row_count(),
+                irmas_pendentes: if tarefa.concluida { 0 } else { total },
             });
             if tarefas.get_aberta() == cartao {
                 let pendentes = tarefa.subtarefas.iter().filter(|sub| !sub.concluida).count();
@@ -216,7 +279,7 @@ impl App {
         if dona.is_empty() && !num_botao {
             return linhas;
         }
-        for (lista, modelo) in [&self.pendentes, &self.concluidas].into_iter().enumerate() {
+        for (lista, modelo) in [&self.pendentes, &self.depois, &self.concluidas].into_iter().enumerate() {
             for (linha, tarefa) in modelo.iter().enumerate() {
                 linhas.push((lista, linha, 0, tarefa.id));
                 let subtarefas = tarefa.subtarefas.iter().enumerate();
@@ -231,15 +294,17 @@ impl App {
         let todas = self.listar_tarefas(Filtro::default())?;
         self.subtarefas.borrow_mut().retain(|id, _| todas.iter().any(|tarefa| tarefa.id == *id));
         let pendentes = todas.iter().filter(|tarefa| tarefa.concluida_em.is_none());
+        self.principal.global::<Projetos>().set_pendentes(pendentes.clone().filter(|t| !t.depois).count() as i32);
         self.todas.replace(pendentes.map(|tarefa| tarefa.id.as_str().into()).collect());
-        self.principal.global::<Projetos>().set_pendentes(self.todas.borrow().len() as i32);
 
         let filtro = self.filtro.borrow().clone();
         let visiveis = if filtro == Filtro::default() { todas } else { self.listar_tarefas(filtro)? };
         let (concluidas, pendentes): (Vec<_>, Vec<_>) =
             visiveis.into_iter().partition(|tarefa| tarefa.concluida_em.is_some());
+        let (depois, pendentes): (Vec<_>, Vec<_>) = pendentes.into_iter().partition(|tarefa| tarefa.depois);
         let com_o_foco = self.linhas_com_o_foco();
         sincronizar(&self.pendentes, pendentes.into_iter().map(|t| self.item(t)).collect());
+        sincronizar(&self.depois, depois.into_iter().map(|t| self.item(t)).collect());
         sincronizar(&self.concluidas, concluidas.into_iter().map(|t| self.item(t)).collect());
 
         let repeticoes = opcoes_de_repeticao(&self.hoje.borrow());
@@ -275,7 +340,12 @@ impl App {
             None => (0, 0),
         };
         let volta = tarefa.volta_em.map(|volta_em| descrever_volta(volta_em, &self.hoje.borrow()));
+        let estimado_ms = tarefa.estimado_min.map(|minutos| i64::from(minutos) * MINUTO_MS);
         ItemTarefa {
+            depois: tarefa.depois,
+            estimado: estimado_ms.map(duracao_curta).unwrap_or_default().into(),
+            tempo: estimado_ms.map(|ms| descrever_tempo(tarefa.foco_ms, ms)).unwrap_or_default().into(),
+            passou_do_previsto: estimado_ms.is_some_and(|ms| tarefa.foco_ms >= ms + MINUTO_MS),
             id: tarefa.id.into(),
             titulo: tarefa.titulo.into(),
             concluida: tarefa.concluida_em.is_some(),

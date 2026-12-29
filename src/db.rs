@@ -185,7 +185,20 @@ const MIGRACOES: &[&str] = &["
         PRIMARY KEY (habito_id, dia)
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX habitos_feitos_por_dia ON habitos_feitos(dia);
+", "
+    -- As que já existiam continuam em Hoje, para nenhuma sumir da vista.
+    ALTER TABLE tarefas ADD COLUMN depois INTEGER NOT NULL DEFAULT 0 CHECK (depois IN (0, 1));
+    ALTER TABLE tarefas ADD COLUMN estimado_min INTEGER CHECK (estimado_min BETWEEN 1 AND 6000);
 "];
+
+/// O que foi excluído e ainda dá para desfazer. Fica só na memória: do arquivo, sai na hora.
+const EXCLUIDAS: &str = "
+    CREATE TEMP TABLE tarefas_excluidas AS SELECT * FROM tarefas WHERE 0;
+    CREATE TEMP TABLE conclusoes_excluidas AS SELECT * FROM conclusoes WHERE 0;
+    CREATE TEMP TABLE sessoes_soltas (sessao_id TEXT NOT NULL, tarefa_id TEXT NOT NULL);
+    -- O que saiu junto volta junto.
+    CREATE TEMP TABLE lotes (tarefa_id TEXT PRIMARY KEY NOT NULL, lote INTEGER NOT NULL);
+";
 
 pub fn abrir(caminho: &Path) -> rusqlite::Result<Connection> {
     preparar(Connection::open(caminho)?)
@@ -207,6 +220,8 @@ fn preparar(mut conn: Connection) -> rusqlite::Result<Connection> {
         transacao.pragma_update(None, "user_version", indice as i64 + 1)?;
         transacao.commit()?;
     }
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
+    conn.execute_batch(EXCLUIDAS)?;
     Ok(conn)
 }
 
@@ -298,6 +313,24 @@ mod tests {
         let linhas: Vec<String> =
             conn.prepare(sql).unwrap().query_map([], |l| l.get(0)).unwrap().map(Result::unwrap).collect();
         assert_eq!(linhas, ["a|A|1|-|-|3|-", "b|B|2|9|a|0|-"]);
+    }
+
+    #[test]
+    fn migra_tarefas_para_hoje_e_sem_estimativa() {
+        let conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRACOES[..6] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO tarefas (id, titulo, criada_em) VALUES ('a', 'A', 1); PRAGMA user_version = 6;",
+        )
+        .unwrap();
+
+        let conn = preparar(conn).unwrap();
+        let ler = |l: &rusqlite::Row<'_>| Ok((l.get(0)?, l.get(1)?, l.get(2)?));
+        let linha: (String, bool, Option<u32>) =
+            conn.query_row("SELECT titulo, depois, estimado_min FROM tarefas", [], ler).unwrap();
+        assert_eq!(linha, ("A".into(), false, None));
     }
 
     #[test]

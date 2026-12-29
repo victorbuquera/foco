@@ -1,9 +1,9 @@
 import { Tema, Icones } from "tema.slint";
-import { Timer, Fase, Tipo } from "estado.slint";
-import { BotaoIcone, Botao, BarraEnergia, Relogio, Cores, Escopo } from "componentes.slint";
+import { Timer, Fase } from "estado.slint";
+import { BotaoIcone, BotoesDoFim, BarraEnergia, Relogio, Cores, Escopo } from "componentes.slint";
 
 export component JanelaFlutuante inherits Window {
-    property <bool> completa: Timer.estado.fase == Fase.completa;
+    property <bool> completa: Timer.completa;
     in property <image> icone;
     callback minimizar();
     title: "Foco";
@@ -59,31 +59,16 @@ export component JanelaFlutuante inherits Window {
                 Text {
                     horizontal-stretch: 1;
                     min-width: 40px;
-                    text: completa ? (Timer.estado.tipo == Tipo.descanso ? "Descanso terminado" : "Tempo completo")
-                        : Timer.estado.tipo == Tipo.descanso ? "Descanso" : Timer.estado.tarefa;
+                    text: Timer.titulo;
                     color: Tema.texto;
                     font-size: 14px;
                     font-weight: 600;
                     overflow: elide;
                     vertical-alignment: center;
                 }
-                if completa && Timer.estado.tipo != Tipo.descanso: VerticalLayout {
+                if completa: VerticalLayout {
                     alignment: center;
-                    Botao {
-                        texto: "Descansar \{Timer.estado.descanso-min} min";
-                        cor: Tema.descanso;
-                        cor-texto: Tema.fundo;
-                        clicado => { Timer.descansar(); }
-                    }
-                }
-                if completa && Timer.estado.tipo == Tipo.descanso && Timer.estado.pode-repetir: VerticalLayout {
-                    alignment: center;
-                    Botao {
-                        texto: "Voltar ao foco";
-                        cor: Tema.foco;
-                        cor-texto: Tema.fundo;
-                        clicado => { Timer.repetir(); }
-                    }
+                    BotoesDoFim { }
                 }
                 HorizontalLayout {
                     spacing: 2px;

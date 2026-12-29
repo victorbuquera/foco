@@ -75,7 +75,7 @@ export component PainelTimer inherits Rectangle {
             Text {
                 horizontal-stretch: 1;
                 text: Timer.estado.fase == Fase.completa
-                    ? (Timer.estado.tipo == Tipo.descanso ? "Descanso terminado" : Timer.estado.tipo == Tipo.bloco ? "Bloco completo" : "Pomodoro completo")
+                    ? (Timer.estado.concluida ? "Tarefa concluída" : Timer.estado.tipo == Tipo.descanso ? "Descanso terminado" : Timer.estado.tipo == Tipo.bloco ? "Bloco completo" : "Pomodoro completo")
                     : Timer.estado.tipo == Tipo.descanso ? "Descanso" : Timer.estado.tarefa;
                 color: Tema.texto;
                 font-size: 15px;
@@ -136,6 +136,26 @@ export component PainelTimer inherits Rectangle {
                 cor: Tema.recompensa;
                 cor-texto: Tema.fundo;
                 clicado => { Timer.concluir-tarefa(); }
+            }
+        }
+        if Timer.completa && Timer.estado.proxima != "": Text {
+            text: "A seguir: " + Timer.estado.proxima;
+            color: Tema.texto-suave;
+            font-size: 13px;
+            overflow: elide;
+        }
+        if Timer.completa && (Timer.estado.proxima != "" || (Timer.estado.mais-cinco && Timer.estado.tipo != Tipo.descanso)): HorizontalLayout {
+            spacing: 8px;
+            if Timer.estado.mais-cinco && Timer.estado.tipo != Tipo.descanso: Botao {
+                horizontal-stretch: 1;
+                texto: "+5 min";
+                descricao: "Mais 5 minutos";
+                clicado => { Timer.mais-cinco(); }
+            }
+            if Timer.estado.proxima != "": Botao {
+                horizontal-stretch: 1;
+                texto: "Próxima tarefa";
+                clicado => { Timer.ir-para-a-proxima(); }
             }
         }
         if Timer.estado.fase == Fase.completa: HorizontalLayout {

@@ -1,12 +1,15 @@
 //! Textos e posições da lista de tarefas.
 
 use foco::comandos::{Dia, Repeticao};
-use foco::texto::enumerar;
+use foco::texto::{duracao_curta, enumerar};
 use slint::SharedString;
 
 use crate::painel::{DIAS_CURTOS, DIAS_DA_SEMANA, mes_e_dia};
 
-const DIA_MS: i64 = 24 * 60 * 60_000;
+const MINUTO_MS: i64 = 60_000;
+const DIA_MS: i64 = 24 * 60 * MINUTO_MS;
+/// O que o menu de previsão oferece.
+pub const ESTIMATIVAS_MIN: [u32; 12] = [10, 15, 25, 45, 60, 90, 120, 180, 240, 360, 480, 960];
 
 /// Que dia é hoje no calendário local.
 #[derive(Debug, Clone, Default)]
@@ -68,6 +71,17 @@ pub fn opcoes_de_repeticao(hoje: &Hoje) -> Vec<(String, Option<Repeticao>)> {
         (toda_semana, Some(Repeticao::DiasDaSemana(vec![hoje.dia_da_semana]))),
         (format!("Todo mês, dia {dia}"), Some(Repeticao::DiaDoMes(dia as u32))),
     ]
+}
+
+pub fn opcoes_de_estimativa() -> Vec<SharedString> {
+    let tempos = ESTIMATIVAS_MIN.map(|minutos| duracao_curta(i64::from(minutos) * MINUTO_MS).into());
+    std::iter::once("Sem previsão".into()).chain(tempos).collect()
+}
+
+/// O real ao lado do previsto, como em "40min de 1h30".
+pub fn descrever_tempo(foco_ms: i64, estimado_ms: i64) -> String {
+    let previsto = duracao_curta(estimado_ms);
+    if foco_ms < MINUTO_MS { format!("previsto {previsto}") } else { format!("{} de {previsto}", duracao_curta(foco_ms)) }
 }
 
 /// Liga ou desliga um dia da semana. `dias` tem um bit por dia, a partir do domingo.
@@ -140,6 +154,14 @@ mod tests {
 
     fn ids(nomes: &str) -> Vec<SharedString> {
         nomes.split_whitespace().map(Into::into).collect()
+    }
+
+    #[test]
+    fn o_tempo_real_aparece_ao_lado_do_previsto() {
+        assert_eq!(descrever_tempo(59_999, 90 * MINUTO_MS), "previsto 1h30");
+        assert_eq!(descrever_tempo(40 * MINUTO_MS, 90 * MINUTO_MS), "40min de 1h30");
+        assert_eq!(descrever_tempo(120 * MINUTO_MS, 60 * MINUTO_MS), "2h de 1h");
+        assert_eq!(opcoes_de_estimativa().len(), ESTIMATIVAS_MIN.len() + 1);
     }
 
     #[test]

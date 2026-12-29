@@ -68,7 +68,7 @@ impl Foco {
         Ok(())
     }
 
-    /// Devolve à lista as tarefas cujo dia chegou, com as subtarefas, e guarda a conclusão que elas tinham.
+    /// Devolve à lista de hoje as tarefas cujo dia chegou, com as subtarefas, e guarda a conclusão que elas tinham.
     pub(crate) fn trazer_tarefas_de_volta(&self) -> Result<(), Erro> {
         let agora = self.agora();
         let mut consulta =
@@ -80,7 +80,7 @@ impl Foco {
                 [agora],
             )?;
             self.conn.execute(
-                "UPDATE tarefas SET concluida_em = NULL, volta_em = NULL
+                "UPDATE tarefas SET concluida_em = NULL, volta_em = NULL, depois = 0
                  WHERE volta_em <= ?1 OR pai_id IN (SELECT id FROM tarefas WHERE volta_em <= ?1)",
                 [agora],
             )?;

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db;
 use crate::inicializacao::Inicializacao;
-pub use crate::ajustes::Ajustes;
+pub use crate::ajustes::{Ajustes, EstiloDoTimer};
 pub use crate::categorias::{Categoria, Regra};
 pub use crate::habitos::{DiaDoHabito, Habito};
 pub use crate::projetos::Projeto;
@@ -19,7 +19,7 @@ pub use crate::repeticao::Repeticao;
 pub use crate::resumo::{
     Balanco, DiaDoResumo, Faixa, FocoDoDia, Resumo, Sequencia, TempoDaTarefa, horario_da_faixa,
 };
-pub use crate::sessoes::{Painel, Sessao, TipoSessao};
+pub use crate::sessoes::{Continuacao, Painel, Proxima, Sessao, TipoSessao};
 pub use crate::tarefas::{Filtro, Tarefa};
 
 /// Os comandos que recebem o id de uma tarefa também aceitam o de uma subtarefa.
@@ -30,6 +30,9 @@ pub enum Comando {
         titulo: String,
         #[serde(default)]
         projeto_id: Option<String>,
+        /// Fora da lista de hoje.
+        #[serde(default)]
+        depois: bool,
     },
     CriarSubtarefa { tarefa_id: String, titulo: String },
     /// Pendentes primeiro, na ordem escolhida; concluídas no fim.
@@ -40,7 +43,14 @@ pub enum Comando {
     RenomearTarefa { id: String, titulo: String },
     /// `posicao` começa em 0 e segue a ordem de `ListarTarefas`, entre tarefas do mesmo nível.
     MoverTarefa { id: String, posicao: usize },
+    /// Dá para voltar atrás com `DesfazerExclusao` até o Foco fechar.
     ExcluirTarefa { id: String },
+    /// Traz de volta a última tarefa ou subtarefa excluída. Repetido, vai trazendo as anteriores.
+    DesfazerExclusao,
+    /// Passa a tarefa de hoje para depois, ou o contrário. Começar uma sessão nela também a traz para hoje.
+    DefinirDepois { tarefa_id: String, depois: bool },
+    /// De 1 a 6000 minutos. Nula, tira a estimativa.
+    DefinirEstimativa { tarefa_id: String, minutos: Option<u32> },
     /// Sem projeto quando `projeto_id` é nulo. As subtarefas acompanham.
     DefinirProjeto { tarefa_id: String, projeto_id: Option<String> },
     /// Depois de concluída, a tarefa volta para a lista, com as subtarefas, na virada para o próximo dia
@@ -79,6 +89,8 @@ pub enum Comando {
     RetomarSessao,
     EncerrarSessao,
     /// Sessão atual, última sessão encerrada e totais do dia.
+    /// Pausa a sessão de foco no momento em que o usuário deixou o computador, se faz pelo menos 5 minutos.
+    PausarPorAusencia { parado_ms: i64 },
     ConsultarPainel,
 
     /// Fica ligado, inclusive ao reabrir o app, até `PausarRastreio`.
@@ -106,6 +118,7 @@ pub enum Comando {
     DefinirResumoNoObsidian { ligado: bool },
     /// A pasta em que ficam as notas de cada dia. Vale para os próximos resumos; os já gravados não mudam de lugar.
     DefinirPastaDoDiario { pasta: PathBuf },
+    DefinirEstiloDoTimer { estilo: EstiloDoTimer },
     /// Acrescenta à nota de cada dia já terminado, e ainda sem resumo, uma seção com os números dele.
     GravarResumos,
 }
@@ -124,6 +137,8 @@ pub enum Resposta {
     HabitoExcluido { id: String },
     Habitos(Vec<Habito>),
     Sessao(Sessao),
+    /// Nula se não havia o que pausar.
+    Ausencia(Option<Sessao>),
     Painel(Painel),
     Rastreio { ativo: bool },
     /// Nula quando a janela não deve ser registrada.
@@ -145,6 +160,8 @@ pub enum Erro {
     SubtarefaAninhada,
     SubtarefaAcompanha,
     RepeticaoInvalida,
+    EstimativaInvalida,
+    NadaParaDesfazer,
     ProjetoNaoEncontrado,
     CorInvalida,
     HabitoNaoEncontrado,
@@ -174,6 +191,8 @@ impl fmt::Display for Erro {
             Erro::RepeticaoInvalida => {
                 write!(f, "Escolha pelo menos um dia da semana ou um dia do mês, de 1 a 31.")
             }
+            Erro::EstimativaInvalida => write!(f, "A estimativa deve ter entre 1 minuto e 100 horas."),
+            Erro::NadaParaDesfazer => write!(f, "Não há nenhuma exclusão para desfazer."),
             Erro::ProjetoNaoEncontrado => write!(f, "Esse projeto não existe mais."),
             Erro::CorInvalida => write!(f, "A cor do projeto vai de 0 a 7."),
             Erro::HabitoNaoEncontrado => write!(f, "Esse hábito não existe mais."),
@@ -253,11 +272,14 @@ impl Foco {
     /// Cada comando é uma transação: ou acontece inteiro, ou não muda nada.
     pub fn executar(&self, comando: Comando) -> Result<Resposta, Erro> {
         let transacao = self.conn.unchecked_transaction()?;
-        self.encerrar_sessao_vencida()?;
+        // A sessão que venceu com o usuário longe não acabou: parou quando ele saiu.
+        if !matches!(comando, Comando::PausarPorAusencia { .. }) {
+            self.encerrar_sessao_vencida()?;
+        }
         self.trazer_tarefas_de_volta()?;
         let resposta = match comando {
-            Comando::CriarTarefa { titulo, projeto_id } => {
-                Resposta::TarefaCriada(self.criar_tarefa(&titulo, projeto_id.as_deref())?)
+            Comando::CriarTarefa { titulo, projeto_id, depois } => {
+                Resposta::TarefaCriada(self.criar_tarefa(&titulo, projeto_id.as_deref(), depois)?)
             }
             Comando::CriarSubtarefa { tarefa_id, titulo } => {
                 Resposta::TarefaCriada(self.criar_subtarefa(&tarefa_id, &titulo)?)
@@ -274,6 +296,13 @@ impl Foco {
             Comando::ExcluirTarefa { id } => {
                 self.excluir_tarefa(&id)?;
                 Resposta::TarefaExcluida { id }
+            }
+            Comando::DesfazerExclusao => Resposta::TarefaAtualizada(self.desfazer_exclusao()?),
+            Comando::DefinirDepois { tarefa_id, depois } => {
+                Resposta::TarefaAtualizada(self.definir_depois(&tarefa_id, depois)?)
+            }
+            Comando::DefinirEstimativa { tarefa_id, minutos } => {
+                Resposta::TarefaAtualizada(self.definir_estimativa(&tarefa_id, minutos)?)
             }
             Comando::DefinirProjeto { tarefa_id, projeto_id } => {
                 Resposta::TarefaAtualizada(self.definir_projeto(&tarefa_id, projeto_id.as_deref())?)
@@ -308,6 +337,9 @@ impl Foco {
             }
             Comando::IniciarDescanso => Resposta::Sessao(self.iniciar_descanso()?),
             Comando::PausarSessao => Resposta::Sessao(self.pausar_sessao()?),
+            Comando::PausarPorAusencia { parado_ms } => {
+                Resposta::Ausencia(self.pausar_por_ausencia(parado_ms)?)
+            }
             Comando::RetomarSessao => Resposta::Sessao(self.retomar_sessao()?),
             Comando::EncerrarSessao => Resposta::Sessao(self.encerrar_sessao()?),
             Comando::ConsultarPainel => Resposta::Painel(self.consultar_painel()?),
@@ -333,6 +365,9 @@ impl Foco {
             }
             Comando::DefinirPastaDoDiario { pasta } => {
                 Resposta::Ajustes(self.definir_pasta_do_diario(&pasta)?)
+            }
+            Comando::DefinirEstiloDoTimer { estilo } => {
+                Resposta::Ajustes(self.definir_estilo_do_timer(estilo)?)
             }
             Comando::GravarResumos => Resposta::ResumosGravados { dias: self.gravar_resumos()? },
         };

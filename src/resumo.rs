@@ -72,6 +72,7 @@ pub struct Resumo {
     pub decorrido_hoje_ms: i64,
     /// Quanto de foco costuma haver até esta hora: a média dos últimos 7 dias, só entre os que tiveram foco.
     pub media_ate_agora_ms: Option<i64>,
+    /// Só as de hoje, sem as que ficaram para depois.
     pub tarefas_pendentes: u32,
 }
 
@@ -163,7 +164,7 @@ impl Foco {
             decorrido_hoje_ms,
             media_ate_agora_ms: media_ate(da_media, decorrido_hoje_ms),
             tarefas_pendentes: self.conn.query_row(
-                "SELECT count(*) FROM tarefas WHERE pai_id IS NULL AND concluida_em IS NULL",
+                "SELECT count(*) FROM tarefas WHERE pai_id IS NULL AND concluida_em IS NULL AND NOT depois",
                 [],
                 |linha| linha.get(0),
             )?,

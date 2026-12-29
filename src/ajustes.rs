@@ -1,10 +1,20 @@
 use std::path::PathBuf;
 
 use rusqlite::OptionalExtension;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::comandos::{Erro, Foco};
 use crate::inicializacao::Inicializacao;
+
+/// O timer que fica por cima das outras janelas no modo foco.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EstiloDoTimer {
+    #[default]
+    Barrinha,
+    /// Menor, no alto da tela.
+    Pilula,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Ajustes {
@@ -13,10 +23,13 @@ pub struct Ajustes {
     pub resumo_no_obsidian: bool,
     /// Onde ficam as notas de cada dia. Nula sem cofre e sem nenhuma escolhida.
     pub pasta_do_diario: Option<PathBuf>,
+    pub estilo_do_timer: EstiloDoTimer,
 }
 
 const LIGADO: &str = "ligado";
 const INICIAR_COM_WINDOWS: &str = "iniciar_com_windows";
+const ESTILO_DO_TIMER: &str = "estilo_do_timer";
+const PILULA: &str = "pilula";
 
 impl Foco {
     pub(crate) fn consultar_ajustes(&self) -> Result<Ajustes, Erro> {
@@ -25,7 +38,20 @@ impl Foco {
             iniciar_com_windows: self.ajuste_ligado(INICIAR_COM_WINDOWS)? && no_windows,
             resumo_no_obsidian: self.resumo_no_obsidian()?,
             pasta_do_diario: self.pasta_do_diario()?,
+            estilo_do_timer: match self.ajuste(ESTILO_DO_TIMER)?.as_deref() {
+                Some(PILULA) => EstiloDoTimer::Pilula,
+                _ => EstiloDoTimer::Barrinha,
+            },
         })
+    }
+
+    pub(crate) fn definir_estilo_do_timer(&self, estilo: EstiloDoTimer) -> Result<Ajustes, Erro> {
+        let valor = match estilo {
+            EstiloDoTimer::Barrinha => "barrinha",
+            EstiloDoTimer::Pilula => PILULA,
+        };
+        self.guardar_ajuste(ESTILO_DO_TIMER, valor)?;
+        self.consultar_ajustes()
     }
 
     pub(crate) fn definir_inicio_com_windows(&self, ligado: bool) -> Result<Ajustes, Erro> {
@@ -89,6 +115,16 @@ mod tests {
 
         assert!(!definir(&foco, false).unwrap());
         assert!(!no_windows.ligada());
+    }
+
+    #[test]
+    fn o_estilo_do_timer_comeca_na_barrinha_e_fica_guardado() {
+        let foco = Foco::em_memoria().unwrap();
+        assert_eq!(foco.consultar_ajustes().unwrap().estilo_do_timer, EstiloDoTimer::Barrinha);
+        for estilo in [EstiloDoTimer::Pilula, EstiloDoTimer::Barrinha] {
+            foco.executar(Comando::DefinirEstiloDoTimer { estilo }).unwrap();
+            assert_eq!(foco.consultar_ajustes().unwrap().estilo_do_timer, estilo);
+        }
     }
 
     #[test]

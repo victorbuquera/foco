@@ -96,7 +96,7 @@ impl Cena {
     }
 
     fn tarefa(&self, titulo: &str) -> String {
-        match self.executar(Comando::CriarTarefa { titulo: titulo.into(), projeto_id: None }) {
+        match self.executar(Comando::CriarTarefa { titulo: titulo.into(), projeto_id: None, depois: false }) {
             Resposta::TarefaCriada(tarefa) => tarefa.id,
             outra => panic!("resposta inesperada: {outra:?}"),
         }

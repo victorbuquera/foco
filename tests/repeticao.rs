@@ -39,7 +39,7 @@ impl Cena {
     }
 
     fn criar(&self, titulo: &str) -> Tarefa {
-        self.tarefa(Comando::CriarTarefa { titulo: titulo.into(), projeto_id: None })
+        self.tarefa(Comando::CriarTarefa { titulo: titulo.into(), projeto_id: None, depois: false })
     }
 
     fn criar_sub(&self, pai: &Tarefa, titulo: &str) -> Tarefa {

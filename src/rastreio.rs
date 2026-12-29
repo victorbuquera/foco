@@ -5,7 +5,7 @@ use uuid::Uuid;
 use crate::categorias::{Categoria, classificar, sem_sinais};
 use crate::comandos::{Erro, Foco};
 use crate::resumo::Data;
-use crate::sessoes::TipoSessao;
+use crate::sessoes::{AUSENCIA_MS, TipoSessao};
 
 /// Janela que ficou na frente. O título só existe neste computador.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -64,8 +64,6 @@ pub(crate) struct Totais {
 
 /// Leituras mais espaçadas que isto não se emendam: no meio houve pausa ou uma janela não registrada.
 const FOLGA_MS: i64 = 5_000;
-/// Sem mouse nem teclado por este tempo, ninguém está no computador.
-const AUSENCIA_MS: i64 = 5 * 60_000;
 /// Vídeo se assiste sem mexer em nada, então a distração espera mais.
 const AUSENCIA_ASSISTINDO_MS: i64 = 30 * 60_000;
 

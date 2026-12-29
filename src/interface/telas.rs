@@ -41,9 +41,12 @@ impl Uso {
         let hora = Rc::new(Cell::new(1_781_524_800_000));
         let relogio = hora.clone();
         let foco = Foco::em_memoria_com_relogio(move || relogio.get()).unwrap();
-        let app = App::novo(foco, instancia, false).unwrap();
+        let app = App::novo(foco, instancia).unwrap();
         app.principal.window().set_size(PhysicalSize::new(420, 740));
         app.flutuante.window().set_size(PhysicalSize::new(472, 92));
+        app.pilula.window().set_size(PhysicalSize::new(340, 96));
+        app.aviso.window().set_size(PhysicalSize::new(384, 140));
+        app.anotar.window().set_size(PhysicalSize::new(520, 104));
         app.principal.show().unwrap();
         let uso = Self { app, hora };
         uso.desenhar();
@@ -60,7 +63,7 @@ impl Uso {
 
     fn criar(&self, titulo: &str, projeto: Option<&str>) {
         let projeto_id = projeto.map(|nome| self.projeto(nome).to_string());
-        self.fazer(Comando::CriarTarefa { titulo: titulo.into(), projeto_id });
+        self.fazer(Comando::CriarTarefa { titulo: titulo.into(), projeto_id, depois: false });
     }
 
     fn criar_subtarefa(&self, tarefa: &str, titulo: &str) {
@@ -83,12 +86,17 @@ impl Uso {
     /// Os elementos da tela só existem depois de desenhados.
     fn desenhar(&self) {
         update_timers_and_animations();
-        for janela in [self.app.principal.window(), self.app.flutuante.window()] {
+        for janela in self.janelas() {
             if janela.is_visible() {
                 janela.take_snapshot().unwrap();
             }
         }
         update_timers_and_animations();
+    }
+
+    fn janelas(&self) -> [&Window; 5] {
+        let app = &self.app;
+        [app.principal.window(), app.flutuante.window(), app.pilula.window(), app.aviso.window(), app.anotar.window()]
     }
 
     fn apertar(&self, tecla: impl Into<SharedString>) {
@@ -188,7 +196,7 @@ impl Uso {
     }
 
     fn todas(&self) -> Vec<ItemTarefa> {
-        self.app.pendentes.iter().chain(self.app.concluidas.iter()).collect()
+        self.app.pendentes.iter().chain(self.app.depois.iter()).chain(self.app.concluidas.iter()).collect()
     }
 
     fn id(&self, titulo: &str) -> SharedString {
@@ -1283,4 +1291,239 @@ fn a_pasta_do_diario_aparece_nos_ajustes_e_uma_invalida_avisa() {
     ajustes.invoke_pasta_escolhida(pasta.join("não existe").to_string_lossy().as_ref().into());
     assert_eq!(ajustes.get_pasta_do_diario(), pasta.to_string_lossy().as_ref());
     assert!(uso.app.principal.get_erro().contains("não existe"));
+}
+
+impl Uso {
+    fn em_depois(&self) -> Vec<String> {
+        self.app.depois.iter().map(|tarefa| tarefa.titulo.into()).collect()
+    }
+
+    fn focar(&self, tarefa: &str) {
+        self.tarefas().invoke_focar(self.id(tarefa));
+        self.desenhar();
+    }
+
+    /// O relógio anda e a tela percebe.
+    fn passar(&self, ms: i64) {
+        self.hora.set(self.hora.get() + ms);
+        self.app.atualizar().unwrap();
+        self.desenhar();
+    }
+
+    fn escolher_a_pilula(&self, pilula: bool) {
+        self.app.principal.global::<Ajustes>().invoke_escolher_timer(pilula);
+        self.desenhar();
+    }
+
+    fn estado(&self) -> EstadoTimer {
+        self.app.principal.global::<Timer>().get_estado()
+    }
+
+    fn com_aviso(&self) -> bool {
+        self.app.aviso.window().is_visible()
+    }
+}
+
+#[test]
+fn a_exclusao_se_desfaz_pelo_botao_e_pelo_teclado() {
+    let uso = Uso::com_tarefas(&["Editar", "Exportar"]);
+    uso.criar_subtarefa("Editar", "Capa");
+    uso.tarefas().invoke_excluir(uso.id("Editar"));
+    uso.desenhar();
+    assert_eq!((uso.pendentes(), uso.tarefas().get_excluida().as_str()), (vec!["Exportar".into()], "Editar"));
+    // O botão do aviso, embaixo à direita.
+    uso.clicar(360.0, 700.0);
+    assert_eq!(uso.pendentes(), ["Editar", "Exportar"]);
+    assert_eq!(uso.tarefas().get_excluida(), "");
+
+    uso.tarefas().invoke_excluir(uso.id("Capa"));
+    uso.desenhar();
+    assert!(uso.subtarefas("Editar").is_empty());
+    uso.ctrl("z");
+    assert_eq!(uso.subtarefas("Editar"), ["Capa"]);
+    uso.ctrl("z");
+    assert_eq!(uso.app.principal.get_erro(), "", "sem nada para desfazer, não é um erro");
+}
+
+#[test]
+fn a_barra_do_dia_conta_so_as_de_hoje() {
+    let uso = Uso::com_tarefas(&["Editar", "Exportar", "Enviar"]);
+    uso.apertar(Key::DownArrow);
+    uso.ctrl("d");
+    assert_eq!((uso.pendentes(), uso.em_depois()), (vec!["Exportar".into(), "Enviar".into()], vec!["Editar".into()]));
+    assert_eq!(uso.escolhida(), "Exportar");
+    assert_eq!(uso.projetos().get_pendentes(), 2);
+
+    // Fechada, a parte de Depois fica fora do caminho das setas.
+    uso.apertar(Key::DownArrow);
+    uso.apertar(Key::DownArrow);
+    assert_eq!(uso.escolhida(), "Enviar");
+    uso.tarefas().set_mostrar_depois(true);
+    uso.apertar(Key::DownArrow);
+    assert_eq!(uso.escolhida(), "Editar");
+    uso.ctrl("d");
+    assert_eq!(uso.pendentes(), ["Exportar", "Enviar", "Editar"]);
+}
+
+#[test]
+fn as_de_depois_mudam_de_lugar_entre_si() {
+    let uso = Uso::com_tarefas(&["A", "B", "C", "D"]);
+    for titulo in ["A", "C", "D"] {
+        uso.tarefas().invoke_adiar(uso.id(titulo), true);
+    }
+    assert_eq!(uso.em_depois(), ["A", "C", "D"]);
+    uso.tarefas().invoke_mover(uso.id("D"), 0);
+    assert_eq!((uso.em_depois(), uso.pendentes()), (vec!["D".into(), "A".into(), "C".into()], vec!["B".into()]));
+}
+
+#[test]
+fn a_previsao_aparece_ao_lado_do_tempo_real() {
+    let uso = Uso::com_tarefas(&["Editar"]);
+    let indice = |uso: &Uso| uso.tarefas().get_estimativas().iter().position(|opcao| opcao == "10min").unwrap() as i32;
+    uso.tarefas().invoke_escolher_estimativa(uso.id("Editar"), indice(&uso));
+    assert_eq!(uso.tarefa("Editar").tempo, "previsto 10min");
+    uso.focar("Editar");
+    uso.passar(12 * 60_000);
+    uso.app.atualizar_tarefas().unwrap();
+    let tarefa = uso.tarefa("Editar");
+    assert_eq!((tarefa.tempo.as_str(), tarefa.passou_do_previsto), ("12min de 10min", true));
+    uso.tarefas().invoke_escolher_estimativa(uso.id("Editar"), 0);
+    assert_eq!(uso.tarefa("Editar").tempo, "");
+}
+
+#[test]
+fn com_o_timer_rodando_habitos_e_projetos_somem() {
+    let uso = Uso::com_tarefas(&["Editar"]);
+    uso.criar_projeto("Casamentos");
+    uso.criar_habito("Ler");
+    // O hábito fica na primeira linha da lista.
+    uso.clicar(40.0, 227.0);
+    assert!(uso.habito("Ler").feito_hoje);
+    uso.focar("Editar");
+    for y in (150..740).step_by(10) {
+        uso.clicar(40.0, y as f32);
+    }
+    assert!(uso.habito("Ler").feito_hoje, "nenhum clique devia achar o hábito");
+}
+
+#[test]
+fn no_modo_foco_da_para_continuar_sem_sair_dele() {
+    for pilula in [false, true] {
+        let uso = Uso::com_tarefas(&["Editar", "Exportar"]);
+        uso.escolher_a_pilula(pilula);
+        uso.focar("Editar");
+        let timer = uso.app.pilula.global::<Timer>();
+        timer.invoke_entrar_no_modo_foco();
+        let no_modo_foco = || {
+            let visiveis = [uso.app.flutuante.window().is_visible(), uso.app.pilula.window().is_visible()];
+            assert_eq!(visiveis, [!pilula, pilula]);
+            assert!(!uso.app.principal.window().is_visible());
+        };
+        uso.passar(HORA);
+        no_modo_foco();
+        assert_eq!((uso.fase(), uso.estado().proxima.as_str()), (Fase::Completa, "Exportar"));
+
+        timer.invoke_mais_cinco();
+        no_modo_foco();
+        assert_eq!((uso.fase(), uso.estado().minutos.as_str()), (Fase::Rodando, "05"));
+        assert_eq!(uso.estado().tarefa, "Editar");
+        uso.passar(HORA);
+
+        timer.invoke_ir_para_a_proxima();
+        no_modo_foco();
+        assert_eq!((uso.fase(), uso.estado().tarefa.as_str()), (Fase::Rodando, "Exportar"));
+        assert_eq!(uso.estado().tipo, Tipo::Pomodoro);
+
+        timer.invoke_concluir_tarefa();
+        no_modo_foco();
+        let estado = uso.estado();
+        assert_eq!((estado.fase, estado.concluida, estado.mais_cinco), (Fase::Completa, true, false));
+        assert_eq!(estado.proxima, "Editar");
+
+        timer.invoke_dispensar();
+        assert!(uso.app.principal.window().is_visible());
+        assert!(!uso.app.no_modo_foco());
+    }
+}
+
+#[test]
+fn mais_cinco_minutos_nao_mudam_o_focar_de_novo() {
+    let uso = Uso::com_tarefas(&["Editar"]);
+    uso.focar("Editar");
+    uso.passar(HORA);
+    uso.app.mais_cinco();
+    uso.passar(HORA);
+    assert_eq!(uso.app.principal.get_pomodoros_hoje(), 1);
+    uso.app.principal.global::<Timer>().invoke_repetir();
+    assert_eq!((uso.estado().tipo, uso.estado().minutos.as_str()), (Tipo::Pomodoro, "25"));
+}
+
+#[test]
+fn o_aviso_aparece_com_o_foco_fechado_e_some_com_a_resposta() {
+    let uso = Uso::com_tarefas(&["Editar"]);
+    uso.focar("Editar");
+    uso.app.principal.hide().unwrap();
+    uso.passar(24 * 60_000);
+    assert!(!uso.com_aviso());
+    uso.passar(60_000);
+    assert!(uso.com_aviso());
+    uso.app.aviso.global::<Timer>().invoke_mais_cinco();
+    uso.passar(1_000);
+    assert!(!uso.com_aviso());
+    uso.passar(HORA);
+    assert!(uso.com_aviso());
+    uso.app.aviso.invoke_fechar();
+    uso.passar(1_000);
+    assert!(!uso.com_aviso(), "fechado, o mesmo aviso não volta");
+}
+
+#[test]
+fn concluir_a_tarefa_no_modo_foco_nao_avisa() {
+    let uso = Uso::com_tarefas(&["Editar", "Exportar"]);
+    uso.focar("Editar");
+    uso.app.entrar_no_modo_foco().unwrap();
+    uso.app.flutuante.global::<Timer>().invoke_concluir_tarefa();
+    uso.passar(1_000);
+    assert!(!uso.com_aviso());
+}
+
+#[test]
+fn a_ausencia_pausa_e_diz_a_que_horas_foi() {
+    let uso = Uso::com_tarefas(&["Editar"]);
+    uso.focar("Editar");
+    uso.passar(12 * 60_000);
+    uso.app.pausar_por_ausencia(6 * 60_000).unwrap();
+    uso.desenhar();
+    assert_eq!((uso.fase(), uso.estado().minutos.as_str()), (Fase::Pausada, "19"));
+    let saida = uso.hora.get() - 6 * 60_000 - uso.app.hoje.borrow().inicio;
+    assert!(uso.com_aviso());
+    assert_eq!(uso.app.aviso.get_saida(), horario(saida));
+    uso.app.aviso.global::<Timer>().invoke_retomar();
+    uso.passar(1_000);
+    assert_eq!((uso.fase(), uso.com_aviso()), (Fase::Rodando, false));
+}
+
+#[test]
+fn anotar_poe_a_tarefa_em_hoje_ou_em_depois() {
+    let uso = Uso::novo();
+    let janela = uso.app.anotar.window();
+    for (modificadores, texto) in [(&[][..], "a"), (&[Key::Control], "b")] {
+        uso.app.anotar.invoke_chamada();
+        assert!(janela.is_visible());
+        uso.desenhar();
+        uso.apertar_em(janela, Key::Return);
+        assert!(janela.is_visible(), "em branco, continua esperando");
+        uso.apertar_em(janela, texto);
+        uso.com_em(janela, modificadores, Key::Return);
+        assert!(!janela.is_visible());
+        assert_eq!(uso.app.anotar.get_texto(), "");
+    }
+    assert_eq!((uso.pendentes(), uso.em_depois()), (vec!["a".into()], vec!["b".into()]));
+
+    uso.app.anotar.invoke_chamada();
+    uso.desenhar();
+    uso.apertar_em(janela, "c");
+    uso.apertar_em(janela, Key::Escape);
+    assert!(!janela.is_visible());
+    assert_eq!(uso.app.anotar.get_texto(), "c", "o que foi escrito espera a próxima vez");
 }

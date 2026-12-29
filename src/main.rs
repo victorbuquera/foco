@@ -1,11 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod atalho;
 mod instancia;
 mod interface;
 mod lista;
 mod lugar;
 mod painel;
 mod pasta;
+mod presenca;
 
 use std::error::Error;
 use std::path::PathBuf;

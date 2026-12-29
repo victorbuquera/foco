@@ -1,6 +1,6 @@
 import { Tema, Icones } from "tema.slint";
 import { Ajustes, Registro, Navegacao, Vista } from "estado.slint";
-import { Clicavel, Icone, Interruptor, Rolagem } from "componentes.slint";
+import { Clicavel, Icone, Interruptor, Opcao, Rolagem } from "componentes.slint";
 
 component Linha inherits Clicavel {
     in property <string> titulo;
@@ -53,6 +53,47 @@ component Preferencia inherits Linha {
     Interruptor { ligado: root.ligada; }
 }
 
+component EscolhaDoTimer inherits Rectangle {
+    border-radius: 16px;
+    background: Tema.superficie;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 4px;
+        Text {
+            text: "Timer no modo foco";
+            color: Tema.texto;
+            font-size: 15px;
+            font-weight: 600;
+        }
+        Text {
+            text: Ajustes.pilula ? "Uma pílula no alto da tela, que se abre quando você passa o mouse."
+                : "Uma barrinha com os botões sempre à mostra, que você põe onde quiser.";
+            color: Tema.texto-suave;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        Rectangle { height: 6px; }
+        Rectangle {
+            border-radius: 10px;
+            background: Tema.fundo;
+            HorizontalLayout {
+                padding: 4px;
+                spacing: 4px;
+                Opcao {
+                    texto: "Barrinha";
+                    ativa: !Ajustes.pilula;
+                    clicado => { Ajustes.escolher-timer(false); }
+                }
+                Opcao {
+                    texto: "Pílula";
+                    ativa: Ajustes.pilula;
+                    clicado => { Ajustes.escolher-timer(true); }
+                }
+            }
+        }
+    }
+}
+
 export component VistaAjustes inherits Rolagem {
     acima: 2px;
     entre: 8px;
@@ -84,6 +125,7 @@ export component VistaAjustes inherits Rolagem {
         clicado => { Ajustes.escolher-pasta(); }
         Icone { desenho: Icones.lapis; cor: Tema.texto-suave; }
     }
+    EscolhaDoTimer { }
     Porta {
         titulo: "Categorias";
         explicacao: "O que conta como trabalho, o que é distração e o que o Foco nunca olha.";

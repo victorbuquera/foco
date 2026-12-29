@@ -12,30 +12,38 @@ interface em [Slint](https://slint.dev) e banco SQLite local.
     <th>Hábitos</th>
   </tr>
   <tr>
-    <td><img src="docs/prints/hoje.png" alt="Tela Hoje, com um pomodoro em andamento, hábitos, projetos e tarefas"></td>
+    <td><img src="docs/prints/hoje.png" alt="Tela Hoje, com um pomodoro em andamento, as tarefas do dia e o tempo previsto de cada uma"></td>
     <td><img src="docs/prints/registro.png" alt="Tela Registro, com a nota do dia, a linha do tempo e o tempo por app"></td>
     <td><img src="docs/prints/habitos.png" alt="Tela Hábitos, com os últimos sete dias de cada um"></td>
   </tr>
 </table>
 
-No modo foco, só o timer fica na tela, por cima das outras janelas:
+No modo foco, só o timer fica na tela, por cima das outras janelas. Nos Ajustes você escolhe entre a barrinha e a
+pílula, que fica no alto da tela e se abre quando o mouse passa por ela:
 
-<img src="docs/prints/modo-foco.png" width="472" alt="Timer flutuante com o tempo restante e a tarefa">
+<img src="docs/prints/modo-foco.png" width="472" alt="Barrinha com o tempo restante, a tarefa e os botões">
+
+<img src="docs/prints/pilula.png" width="340" alt="Pílula com o tempo restante e a tarefa">
 
 Os dados dos prints são fictícios.
 
 ## O que ele faz
 
-- **Tarefas:** subtarefas, projetos com cor, busca e tarefas que se repetem por dia da semana ou do mês.
+- **Tarefas:** as de hoje separadas das que ficam para depois, subtarefas, projetos com cor, busca, tempo previsto
+  ao lado do real e tarefas que se repetem por dia da semana ou do mês. Excluir pode ser desfeito.
+- **Anotar de qualquer programa:** `Win` `Alt` `N` abre um campo por cima do que estiver na tela.
 - **Timer:** pomodoro de 25 minutos, bloco com a duração que você escolher ou cronômetro. O descanso sugerido é
-  de 5 minutos e, a cada quatro pomodoros, de 15.
+  de 5 minutos e, a cada quatro pomodoros, de 15. Quando o tempo acaba, um aviso sem som aparece por cima dos
+  outros programas, com mais 5 minutos ou a próxima tarefa a um clique. Depois de 5 minutos sem mouse nem teclado,
+  o timer pausa e desconta esse tempo.
 - **Hábitos:** dias seguidos, recorde e como marcar um dia esquecido.
 - **Rastreio automático:** registra o app ou site que está na frente e separa trabalho, distração e neutro. A nota
   do dia, de 0 a 100, é a parte de foco no tempo de foco e distração.
 - **Painel:** o dia em faixas de dez minutos, os últimos 7 ou 30 dias, o melhor horário e a constância.
 - **Resumo no Obsidian:** quando o dia acaba, escreve os números dele no fim da nota do dia, na
   pasta que você escolher.
-- **Bandeja:** com o rastreio ligado, continua rodando depois de fechar a janela. Pode iniciar com o Windows.
+- **Bandeja:** continua rodando depois de fechar a janela, até você escolher "Sair" no ícone. Pode iniciar com o
+  Windows.
 
 ## Privacidade
 
@@ -45,7 +53,8 @@ Os dados dos prints são fictícios.
 - Janelas anônimas não são registradas.
 - O que estiver em "Nunca olhar" também não. Gerenciadores de senha e bancos já vêm nessa lista, e incluir um app
   nela apaga o que já havia dele.
-- O rastreio pode ser pausado a qualquer momento.
+- O rastreio pode ser pausado a qualquer momento. Com ele desligado, o Foco ainda confere há quanto tempo o mouse e o
+  teclado estão parados, só para pausar o timer.
 
 ## Como rodar
 
@@ -76,10 +85,13 @@ cargo test
 
 | Teclas | O que faz |
 | --- | --- |
+| `Win` `Alt` `N` | Anotar uma tarefa, em qualquer programa |
 | `Ctrl` `N` | Nova tarefa |
 | `Ctrl` `F` | Buscar |
 | `Ctrl` `1`, `2`, `3` | Hoje, Registro e Painel |
 | `Ctrl` `Enter` | Focar na tarefa escolhida |
+| `Ctrl` `D` | Deixar a tarefa escolhida para depois ou trazer para hoje |
+| `Ctrl` `Z` | Desfazer a exclusão |
 | `Ctrl` `P` | Pausar ou continuar |
 | `Ctrl` `E` | Encerrar a sessão |
 | `Ctrl` `M` | Entrar no modo foco ou sair |

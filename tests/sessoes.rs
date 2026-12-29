@@ -46,7 +46,7 @@ impl Cena {
 }
 
 fn criar(foco: &Foco, titulo: &str) -> String {
-    match foco.executar(Comando::CriarTarefa { titulo: titulo.into(), projeto_id: None }) {
+    match foco.executar(Comando::CriarTarefa { titulo: titulo.into(), projeto_id: None, depois: false }) {
         Ok(Resposta::TarefaCriada(tarefa)) => tarefa.id,
         outra => panic!("resposta inesperada: {outra:?}"),
     }
@@ -310,4 +310,144 @@ fn sessao_pausada_ontem_nao_entra_no_foco_de_hoje() {
     cena.sessao(Comando::RetomarSessao);
     cena.passar(5);
     assert_eq!(cena.painel().foco_hoje_ms, 15 * MINUTO);
+}
+
+fn ausente(cena: &Cena, parado_ms: i64) -> Option<Sessao> {
+    match cena.foco.executar(Comando::PausarPorAusencia { parado_ms }) {
+        Ok(Resposta::Ausencia(sessao)) => sessao,
+        outra => panic!("resposta inesperada: {outra:?}"),
+    }
+}
+
+#[test]
+fn sair_do_computador_pausa_desde_a_saida() {
+    let cena = Cena::nova();
+    cena.pomodoro();
+    cena.passar(12);
+    assert_eq!(ausente(&cena, 5 * MINUTO - 1), None);
+    let pausada = ausente(&cena, 5 * MINUTO).unwrap();
+    assert!(pausada.pausada);
+    assert_eq!(pausada.decorrido_ms, 7 * MINUTO);
+    assert_eq!(ausente(&cena, 6 * MINUTO), None);
+
+    cena.passar(30);
+    cena.sessao(Comando::RetomarSessao);
+    cena.passar(3);
+    assert_eq!(cena.sessao(Comando::EncerrarSessao).decorrido_ms, 10 * MINUTO);
+}
+
+#[test]
+fn a_ausencia_nunca_desconta_antes_do_comeco_nem_da_ultima_pausa() {
+    let cena = Cena::nova();
+    cena.sessao(Comando::IniciarCronometro { tarefa_id: cena.tarefa.clone() });
+    cena.passar(2);
+    cena.sessao(Comando::PausarSessao);
+    cena.passar(20);
+    cena.sessao(Comando::RetomarSessao);
+    assert_eq!(ausente(&cena, 60 * MINUTO).unwrap().decorrido_ms, 0);
+}
+
+#[test]
+fn com_o_computador_dormindo_a_sessao_para_quando_ele_dormiu() {
+    let cena = Cena::nova();
+    cena.pomodoro();
+    cena.passar(120);
+    let pausada = ausente(&cena, 110 * MINUTO).unwrap();
+    assert_eq!((pausada.pausada, pausada.decorrido_ms), (true, 10 * MINUTO));
+}
+
+#[test]
+fn a_sessao_que_acabou_antes_da_saida_fica_completa() {
+    let cena = Cena::nova();
+    cena.pomodoro();
+    cena.passar(60);
+    assert_eq!(ausente(&cena, 20 * MINUTO), None);
+    assert!(cena.painel().ultima.unwrap().completa);
+
+    // Cinco minutos lendo, sem tocar em nada: o bloco acaba, não pausa.
+    cena.sessao(Comando::IniciarBloco { tarefa_id: cena.tarefa.clone(), minutos: 5 });
+    cena.hora.set(cena.hora.get() + 5 * MINUTO - 20);
+    assert_eq!(ausente(&cena, 5 * MINUTO), None);
+    assert!(!cena.painel().atual.unwrap().pausada);
+}
+
+#[test]
+fn o_descanso_nao_pausa_com_a_ausencia() {
+    let cena = Cena::nova();
+    cena.sessao(Comando::IniciarDescanso);
+    cena.passar(4);
+    assert_eq!(ausente(&cena, 5 * MINUTO), None);
+    assert!(!cena.painel().atual.unwrap().pausada);
+}
+
+#[test]
+fn depois_da_sessao_vem_a_mesma_tarefa_ou_a_proxima_de_hoje() {
+    let cena = Cena::nova();
+    let continuar = || {
+        let depois = cena.painel().depois_da_sessao.unwrap();
+        (depois.mesma_tarefa, depois.proxima.map(|proxima| proxima.titulo))
+    };
+    assert_eq!(continuar(), (None, Some("Editar álbum".into())));
+
+    let exportar = criar(&cena.foco, "Exportar");
+    let guardada = criar(&cena.foco, "Guardada");
+    cena.foco.executar(Comando::DefinirDepois { tarefa_id: guardada, depois: true }).unwrap();
+    cena.pomodoro();
+    assert_eq!(cena.painel().depois_da_sessao, None);
+    cena.passar(25);
+    assert_eq!(continuar(), (Some(cena.tarefa.clone()), Some("Exportar".into())));
+
+    cena.sessao(Comando::IniciarBloco { tarefa_id: exportar.clone(), minutos: 5 });
+    cena.foco.executar(Comando::ConcluirTarefa { id: exportar }).unwrap();
+    assert_eq!(continuar(), (None, Some("Editar álbum".into())));
+    cena.foco.executar(Comando::ConcluirTarefa { id: cena.tarefa.clone() }).unwrap();
+    assert_eq!(continuar(), (None, None));
+}
+
+#[test]
+fn a_proxima_passa_pelas_subtarefas_antes_de_sair_da_tarefa() {
+    let cena = Cena::nova();
+    criar(&cena.foco, "Exportar");
+    let sub = |titulo: &str| {
+        let comando = Comando::CriarSubtarefa { tarefa_id: cena.tarefa.clone(), titulo: titulo.into() };
+        match cena.foco.executar(comando) {
+            Ok(Resposta::TarefaCriada(tarefa)) => tarefa.id,
+            outra => panic!("resposta inesperada: {outra:?}"),
+        }
+    };
+    let (capa, miolo) = (sub("Capa"), sub("Miolo"));
+    let proxima = || cena.painel().depois_da_sessao.unwrap().proxima.unwrap().titulo;
+    for (id, esperada) in [(capa, "Miolo"), (miolo, "Exportar")] {
+        cena.passar(1);
+        cena.sessao(Comando::IniciarCronometro { tarefa_id: id.clone() });
+        cena.foco.executar(Comando::ConcluirTarefa { id }).unwrap();
+        assert_eq!(proxima(), esperada);
+    }
+}
+
+#[test]
+fn o_tempo_da_tarefa_soma_o_das_subtarefas_e_o_da_sessao_aberta() {
+    let cena = Cena::nova();
+    let comando = Comando::CriarSubtarefa { tarefa_id: cena.tarefa.clone(), titulo: "Capa".into() };
+    let Ok(Resposta::TarefaCriada(sub)) = cena.foco.executar(comando) else { panic!("devia ter criado") };
+    cena.pomodoro();
+    cena.passar(10);
+    cena.sessao(Comando::EncerrarSessao);
+    cena.sessao(Comando::IniciarCronometro { tarefa_id: sub.id });
+    cena.passar(7);
+    let Ok(Resposta::Tarefas(tarefas)) = cena.foco.executar(Comando::ListarTarefas(Default::default())) else {
+        panic!("devia ter listado");
+    };
+    assert_eq!((tarefas[0].foco_ms, tarefas[0].subtarefas[0].foco_ms), (17 * MINUTO, 7 * MINUTO));
+}
+
+#[test]
+fn comecar_uma_tarefa_de_depois_a_traz_para_hoje() {
+    let cena = Cena::nova();
+    cena.foco.executar(Comando::DefinirDepois { tarefa_id: cena.tarefa.clone(), depois: true }).unwrap();
+    cena.pomodoro();
+    let Ok(Resposta::Tarefas(tarefas)) = cena.foco.executar(Comando::ListarTarefas(Default::default())) else {
+        panic!("devia ter listado");
+    };
+    assert!(!tarefas[0].depois);
 }

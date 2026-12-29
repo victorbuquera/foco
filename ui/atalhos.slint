@@ -1,4 +1,5 @@
 import { Tema } from "tema.slint";
+import { Ajustes } from "estado.slint";
 import { Cabecalho, Rolagem, Titulo } from "componentes.slint";
 
 struct Atalho {
@@ -64,6 +65,15 @@ export component VistaAtalhos inherits VerticalLayout {
         entre: 18px;
 
         Grupo {
+            nome: "Em qualquer programa";
+            atalhos: [
+                {
+                    teclas: ["Win", "Alt", "N"],
+                    efeito: Ajustes.atalho-ocupado ? "Outro programa já usa este" : "Anotar uma tarefa",
+                },
+            ];
+        }
+        Grupo {
             nome: "Em qualquer tela";
             atalhos: [
                 { teclas: ["Ctrl", "N"], efeito: "Nova tarefa" },
@@ -86,6 +96,8 @@ export component VistaAtalhos inherits VerticalLayout {
                 { teclas: ["Ctrl", "Shift", "N"], efeito: "Nova subtarefa" },
                 { teclas: ["Alt", "↑", "ou", "Alt", "↓"], efeito: "Mudar de lugar" },
                 { teclas: ["Shift", "Delete"], efeito: "Excluir" },
+                { teclas: ["Ctrl", "Z"], efeito: "Desfazer a exclusão" },
+                { teclas: ["Ctrl", "D"], efeito: "Deixar para depois ou trazer para hoje" },
                 { teclas: ["←", "→"], efeito: "Trocar de projeto" },
             ];
         }

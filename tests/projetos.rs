@@ -28,7 +28,7 @@ fn tarefa(resposta: Result<Resposta, Erro>) -> Tarefa {
 
 fn criar_tarefa(foco: &Foco, titulo: &str, projeto: Option<&Projeto>) -> Tarefa {
     let projeto_id = projeto.map(|projeto| projeto.id.clone());
-    tarefa(foco.executar(Comando::CriarTarefa { titulo: titulo.into(), projeto_id }))
+    tarefa(foco.executar(Comando::CriarTarefa { titulo: titulo.into(), projeto_id, depois: false }))
 }
 
 fn criar_subtarefa(foco: &Foco, pai: &Tarefa, titulo: &str) -> Tarefa {
@@ -187,7 +187,7 @@ fn projeto_que_nao_existe_da_erro_e_nao_muda_nada() {
         Comando::RenomearProjeto { id: id(), nome: "X".into() },
         Comando::MudarCorDoProjeto { id: id(), cor: 1 },
         Comando::ExcluirProjeto { id: id() },
-        Comando::CriarTarefa { titulo: "X".into(), projeto_id: Some(id()) },
+        Comando::CriarTarefa { titulo: "X".into(), projeto_id: Some(id()), depois: false },
         Comando::DefinirProjeto { tarefa_id: ana.id.clone(), projeto_id: Some(id()) },
     ] {
         assert!(matches!(foco.executar(comando), Err(Erro::ProjetoNaoEncontrado)));

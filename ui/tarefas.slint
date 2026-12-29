@@ -9,16 +9,22 @@ import { NomeEditavel } from "edicao.slint";
 
 export global Tarefas {
     in property <[ItemTarefa]> pendentes;
+    in property <[ItemTarefa]> depois;
     in property <[ItemTarefa]> concluidas;
     in property <string> em-foco;
     in-out property <string> aberta;
     // A que recebe as teclas da lista. Pode ser uma subtarefa.
     in-out property <string> escolhida;
+    in-out property <bool> mostrar-depois;
     in-out property <bool> mostrar-concluidas;
     in-out property <bool> buscando;
     in property <string> busca;
     // O que o menu de repetição oferece.
     in property <[string]> repeticoes;
+    in property <[string]> estimativas;
+    // O título da que acabou de ser excluída, enquanto a tela oferece trazê-la de volta.
+    in-out property <string> excluida;
+    in property <int> exclusoes;
 
     callback buscar(string);
     callback teclar(Tecla);
@@ -27,7 +33,11 @@ export global Tarefas {
     callback alternar(string, bool);
     callback mover(string, int);
     callback excluir(string);
+    callback desfazer-exclusao();
     callback focar(string);
+    // Verdadeiro deixa para depois; falso traz para hoje.
+    callback adiar(string, bool);
+    callback escolher-estimativa(string, int);
     // Sem projeto quando o segundo é vazio.
     callback definir-projeto(string, string);
     callback escolher-repeticao(string, int);
@@ -313,6 +323,60 @@ component SeletorRepeticao inherits Rectangle {
     }
 }
 
+component SeletorEstimativa inherits Rectangle {
+    in property <ItemTarefa> tarefa;
+    horizontal-stretch: 1;
+    min-width: 60px;
+    preferred-width: 0px;
+    height: 30px;
+    menu := ContextMenuArea {
+        Menu {
+            for opcao[i] in Tarefas.estimativas: MenuItem {
+                title: opcao;
+                activated => { Tarefas.escolher-estimativa(tarefa.id, i); }
+            }
+        }
+        BotaoMenu {
+            texto: tarefa.estimado == "" ? "Sem previsão" : "Previsto " + tarefa.estimado;
+            descricao: "Tempo previsto: " + self.texto;
+            clicado => { menu.show({ x: 0px, y: root.height + 2px }); }
+            VerticalLayout {
+                alignment: center;
+                Icone {
+                    desenho: Icones.relogio;
+                    cor: tarefa.estimado == "" ? Tema.neutro : Tema.texto;
+                    tamanho: 13px;
+                }
+            }
+        }
+    }
+}
+
+component BotaoQuando inherits Clicavel {
+    in property <ItemTarefa> tarefa;
+    horizontal-stretch: 1;
+    min-width: 60px;
+    preferred-width: 0px;
+    height: 30px;
+    descricao: tarefa.depois ? "Trazer para hoje" : "Deixar para depois";
+    background: root.sobre ? Tema.borda : Tema.superficie-alta;
+    animate background { duration: 120ms; }
+    clicado => { Tarefas.adiar(tarefa.id, !tarefa.depois); }
+    Text {
+        text: root.descricao;
+        color: Tema.texto;
+        font-size: 12px;
+    }
+}
+
+component TempoPrevisto inherits Text {
+    in property <ItemTarefa> tarefa;
+    text: tarefa.tempo;
+    color: tarefa.passou-do-previsto ? Tema.distracao : Tema.texto-suave;
+    font-size: 12px;
+    vertical-alignment: center;
+}
+
 component DiasDaSemana inherits HorizontalLayout {
     in property <ItemTarefa> tarefa;
     spacing: 4px;
@@ -399,9 +463,17 @@ component Detalhes inherits HorizontalLayout {
             font-size: 12px;
         }
     }
+    if tarefa.tempo != "": HorizontalLayout {
+        spacing: 4px;
+        VerticalLayout {
+            alignment: center;
+            Icone { desenho: Icones.relogio; cor: Tema.texto-suave; tamanho: 11px; }
+        }
+        TempoPrevisto { tarefa: tarefa; }
+    }
     if tarefa.subtarefas.length > 0: Text {
         text: "\{tarefa.feitas} de \{tarefa.subtarefas.length}"
-            + (root.com-projeto || tarefa.repete != "" ? ""
+            + (root.com-projeto || tarefa.repete != "" || tarefa.tempo != "" ? ""
                 : tarefa.subtarefas.length == 1 ? " subtarefa" : " subtarefas");
         color: tarefa.feitas == tarefa.subtarefas.length ? Tema.recompensa : Tema.texto-suave;
         font-size: 12px;
@@ -446,6 +518,11 @@ export component CartaoTarefa inherits Alvo {
             MenuItem {
                 title: "Renomear tarefa";
                 activated => { Tarefas.renomear(tarefa.id); }
+            }
+            MenuItem {
+                title: tarefa.depois ? "Trazer para hoje" : "Deixar para depois";
+                enabled: !tarefa.concluida;
+                activated => { Tarefas.adiar(tarefa.id, !tarefa.depois); }
             }
             MenuItem {
                 title: "Mover para cima";
@@ -503,12 +580,13 @@ export component CartaoTarefa inherits Alvo {
                             justo: true;
                             chamado => { centro.ensure-visible(ScrollBehavior.smooth); }
                         }
-                        if !tarefa.concluida && (root.com-projeto || tarefa.repete != "" || tarefa.subtarefas.length > 0): Detalhes {
+                        if !tarefa.concluida && (root.com-projeto || tarefa.repete != "" || tarefa.tempo != "" || tarefa.subtarefas.length > 0): Detalhes {
                             tarefa: tarefa;
                             com-projeto: root.com-projeto;
                         }
                     }
                 }
+                if tarefa.concluida && tarefa.tempo != "": TempoPrevisto { tarefa: tarefa; }
                 if tarefa.volta != "": Text {
                     text: tarefa.volta;
                     color: Tema.texto-suave;
@@ -572,6 +650,11 @@ export component CartaoTarefa inherits Alvo {
                     }
                     if tarefa.dias-da-semana != 0: DiasDaSemana { tarefa: tarefa; }
                     if tarefa.dia-do-mes != 0: DiaDoMes { tarefa: tarefa; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        SeletorEstimativa { tarefa: tarefa; }
+                        if !tarefa.concluida: BotaoQuando { tarefa: tarefa; }
+                    }
                 }
             }
         }

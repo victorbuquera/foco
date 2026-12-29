@@ -2,7 +2,7 @@ use foco::comandos::{Comando, Erro, Filtro, Foco, Repeticao, Resposta, Tarefa};
 use serde_json::json;
 
 fn criar(foco: &Foco, titulo: &str) -> Tarefa {
-    match foco.executar(Comando::CriarTarefa { titulo: titulo.into(), projeto_id: None }) {
+    match foco.executar(Comando::CriarTarefa { titulo: titulo.into(), projeto_id: None, depois: false }) {
         Ok(Resposta::TarefaCriada(tarefa)) => tarefa,
         outra => panic!("resposta inesperada: {outra:?}"),
     }
@@ -250,5 +250,117 @@ fn comandos_novos_funcionam_por_json() {
         let resposta = foco.executar(serde_json::from_value(comando.clone()).unwrap());
         let resposta = resposta.unwrap_or_else(|erro| panic!("{comando}: {erro}"));
         serde_json::to_value(resposta).unwrap();
+    }
+}
+
+fn desfazer(foco: &Foco) -> Result<Tarefa, Erro> {
+    match foco.executar(Comando::DesfazerExclusao)? {
+        Resposta::TarefaAtualizada(tarefa) => Ok(tarefa),
+        outra => panic!("resposta inesperada: {outra:?}"),
+    }
+}
+
+fn excluir(foco: &Foco, id: &str) {
+    foco.executar(Comando::ExcluirTarefa { id: id.into() }).unwrap();
+}
+
+#[test]
+fn desfazer_traz_a_tarefa_como_estava() {
+    let foco = Foco::em_memoria().unwrap();
+    let a = criar(&foco, "A");
+    let a1 = criar_sub(&foco, &a, "A1");
+    criar_sub(&foco, &a, "A2");
+    criar(&foco, "B");
+    concluir(&foco, &a1.id);
+    foco.executar(Comando::DefinirEstimativa { tarefa_id: a.id.clone(), minutos: Some(90) }).unwrap();
+    let antes = listar(&foco);
+
+    excluir(&foco, &a.id);
+    assert_eq!(titulos(&listar(&foco)), ["B"]);
+    assert_eq!(desfazer(&foco).unwrap(), antes[0]);
+    assert_eq!(listar(&foco), antes);
+    assert!(matches!(desfazer(&foco), Err(Erro::NadaParaDesfazer)));
+}
+
+#[test]
+fn desfazer_de_novo_traz_as_anteriores() {
+    let foco = Foco::em_memoria().unwrap();
+    let a = criar(&foco, "A");
+    let a1 = criar_sub(&foco, &a, "A1");
+    criar_sub(&foco, &a, "A2");
+    let b = criar(&foco, "B");
+    let antes = listar(&foco);
+    for id in [&a1.id, &a.id, &b.id] {
+        excluir(&foco, id);
+    }
+
+    assert_eq!(desfazer(&foco).unwrap().titulo, "B");
+    let volta = desfazer(&foco).unwrap();
+    assert_eq!((volta.titulo.as_str(), titulos(&volta.subtarefas)), ("A", vec!["A2"]));
+    assert_eq!(desfazer(&foco).unwrap().titulo, "A1");
+    assert_eq!(listar(&foco), antes);
+}
+
+#[test]
+fn desfazer_devolve_o_tempo_e_aceita_projeto_que_ja_nao_existe() {
+    let hora = std::rc::Rc::new(std::cell::Cell::new(1_781_535_600_000));
+    let relogio = hora.clone();
+    let foco = Foco::em_memoria_com_relogio(move || relogio.get()).unwrap();
+    let Ok(Resposta::Projeto(projeto)) = foco.executar(Comando::CriarProjeto { nome: "P".into() }) else {
+        panic!("o projeto devia ter sido criado");
+    };
+    let a = criar(&foco, "A");
+    let projeto_id = Some(projeto.id.clone());
+    foco.executar(Comando::DefinirProjeto { tarefa_id: a.id.clone(), projeto_id }).unwrap();
+    foco.executar(Comando::IniciarCronometro { tarefa_id: a.id.clone() }).unwrap();
+    hora.set(hora.get() + 600_000);
+
+    excluir(&foco, &a.id);
+    foco.executar(Comando::ExcluirProjeto { id: projeto.id }).unwrap();
+    let volta = desfazer(&foco).unwrap();
+    assert_eq!((volta.projeto_id, volta.foco_ms), (None, 600_000));
+}
+
+#[test]
+fn desfazer_a_subtarefa_de_uma_tarefa_concluida_a_traz_concluida() {
+    let foco = Foco::em_memoria().unwrap();
+    let a = criar(&foco, "A");
+    let a1 = criar_sub(&foco, &a, "A1");
+    excluir(&foco, &a1.id);
+    concluir(&foco, &a.id);
+    assert!(desfazer(&foco).unwrap().concluida_em.is_some());
+}
+
+#[test]
+fn a_tarefa_vai_para_o_fim_da_lista_de_depois_e_volta() {
+    let foco = Foco::em_memoria().unwrap();
+    let a = criar(&foco, "A");
+    criar(&foco, "B");
+    let quando = |depois| {
+        foco.executar(Comando::DefinirDepois { tarefa_id: a.id.clone(), depois }).unwrap();
+        listar(&foco).into_iter().map(|t| (t.titulo, t.depois)).collect::<Vec<_>>()
+    };
+    assert_eq!(quando(true), [("B".into(), false), ("A".into(), true)]);
+    assert_eq!(quando(false), [("B".into(), false), ("A".into(), false)]);
+
+    let criada = foco.executar(Comando::CriarTarefa { titulo: "C".into(), projeto_id: None, depois: true });
+    assert!(matches!(criada, Ok(Resposta::TarefaCriada(Tarefa { depois: true, .. }))));
+    let sub = criar_sub(&foco, &a, "A1");
+    let na_sub = foco.executar(Comando::DefinirDepois { tarefa_id: sub.id, depois: true });
+    assert!(na_sub.is_err());
+}
+
+#[test]
+fn a_estimativa_se_muda_se_tira_e_tem_limite() {
+    let foco = Foco::em_memoria().unwrap();
+    let a = criar(&foco, "A");
+    assert_eq!((a.estimado_min, a.foco_ms), (None, 0));
+    let definir = |minutos| foco.executar(Comando::DefinirEstimativa { tarefa_id: a.id.clone(), minutos });
+    for minutos in [Some(90), None, Some(6_000)] {
+        definir(minutos).unwrap();
+        assert_eq!(listar(&foco)[0].estimado_min, minutos);
+    }
+    for minutos in [0, 6_001] {
+        assert!(matches!(definir(Some(minutos)), Err(Erro::EstimativaInvalida)));
     }
 }

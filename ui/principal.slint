@@ -11,6 +11,7 @@ import { VistaAjustes } from "ajustes.slint";
 import { VistaProjetos } from "projetos.slint";
 import { VistaHabitos } from "habitos.slint";
 import { VistaAtalhos } from "atalhos.slint";
+import { VistaPainel } from "painel.slint";
 
 component Aba inherits Clicavel {
     in property <string> texto;
@@ -42,7 +43,8 @@ component Aba inherits Clicavel {
 }
 
 component BotaoPainel inherits Clicavel {
-    descricao: "Abrir o painel";
+    in property <bool> aberto;
+    descricao: root.aberto ? "Recolher o painel" : "Mostrar o painel";
     width: conteudo.preferred-width;
     height: 30px;
     background: root.pressionado ? Tema.borda : root.sobre ? Tema.borda.brighter(0.2) : Tema.superficie-alta;
@@ -53,7 +55,7 @@ component BotaoPainel inherits Clicavel {
         spacing: 7px;
         VerticalLayout {
             alignment: center;
-            Icone { desenho: Icones.painel; cor: Tema.foco; tamanho: 14px; traco: 2.6px; }
+            Icone { desenho: Icones.painel; cor: root.aberto ? Tema.foco : Tema.texto-suave; tamanho: 14px; traco: 2.6px; }
         }
         Text {
             text: "Painel";
@@ -118,7 +120,9 @@ export component JanelaPrincipal inherits Window {
     in property <string> foco-hoje;
     in property <int> concluidas-hoje;
     in property <image> icone;
-    callback abrir-painel();
+    // Os números ao lado das tarefas.
+    in property <bool> painel;
+    callback alternar-painel();
 
     property <Vista> vista: Navegacao.vista;
     property <bool> lista-ativa: raiz.has-focus && Teclado.em-uso && root.vista == Vista.hoje;
@@ -152,7 +156,7 @@ export component JanelaPrincipal inherits Window {
     default-font-size: 14px;
     preferred-width: 420px;
     preferred-height: 740px;
-    min-width: 400px;
+    min-width: root.painel ? 900px : 400px;
     min-height: 480px;
     init => { Palette.color-scheme = ColorScheme.dark; }
     forward-focus: raiz;
@@ -184,7 +188,7 @@ export component JanelaPrincipal inherits Window {
         KeyBinding {
             keys: @keys(Control + "3");
             enabled: !raiz.repetindo;
-            activated => { root.abrir-painel(); }
+            activated => { root.alternar-painel(); }
         }
         KeyBinding {
             keys: @keys(F1);
@@ -288,65 +292,83 @@ export component JanelaPrincipal inherits Window {
             activated => { root.voltar-um-passo(); }
         }
 
-        VerticalLayout {
-            padding: 16px;
-            padding-bottom: 0px;
-            spacing: 12px;
-
-            HorizontalLayout {
+        HorizontalLayout {
+            coluna := VerticalLayout {
+                min-width: root.painel ? 420px : 400px;
+                preferred-width: 420px;
+                max-width: root.painel ? 420px : 100000px;
+                horizontal-stretch: 1;
+                padding: 16px;
+                padding-bottom: 0px;
                 spacing: 12px;
-                Aba {
-                    texto: "Hoje";
-                    ativa: root.vista == Vista.hoje;
-                    clicado => { Navegacao.ir(Vista.hoje); }
-                }
-                Aba {
-                    texto: "Registro";
-                    ativa: root.vista == Vista.registro || root.vista == Vista.categorias;
-                    sinal: Registro.rastreando;
-                    clicado => { Navegacao.ir(Vista.registro); }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                VerticalLayout {
-                    alignment: center;
-                    BotaoPainel { clicado => { root.abrir-painel(); } }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    BotaoIcone {
-                        descricao: "Ajustes";
-                        desenho: Icones.ajustes;
-                        icone: 18px;
-                        cor: root.vista == Vista.ajustes ? Tema.texto : Tema.texto-suave;
-                        clicado => { Navegacao.ir(Vista.ajustes); }
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    Aba {
+                        texto: "Hoje";
+                        ativa: root.vista == Vista.hoje;
+                        clicado => { Navegacao.ir(Vista.hoje); }
+                    }
+                    Aba {
+                        texto: "Registro";
+                        ativa: root.vista == Vista.registro || root.vista == Vista.categorias;
+                        sinal: Registro.rastreando;
+                        clicado => { Navegacao.ir(Vista.registro); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    VerticalLayout {
+                        alignment: center;
+                        BotaoPainel {
+                            aberto: root.painel;
+                            clicado => { root.alternar-painel(); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        BotaoIcone {
+                            descricao: "Ajustes";
+                            desenho: Icones.ajustes;
+                            icone: 18px;
+                            cor: root.vista == Vista.ajustes ? Tema.texto : Tema.texto-suave;
+                            clicado => { Navegacao.ir(Vista.ajustes); }
+                        }
                     }
                 }
-            }
 
-            if root.erro != "": Text {
-                text: root.erro;
-                color: Tema.perigo;
-                font-size: 13px;
-                wrap: word-wrap;
-            }
+                if root.erro != "": Text {
+                    text: root.erro;
+                    color: Tema.perigo;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
 
-            if root.vista == Vista.hoje: VistaHoje {
-                foco-hoje: root.foco-hoje;
-                pomodoros-hoje: root.pomodoros-hoje;
-                concluidas-hoje: root.concluidas-hoje;
+                if root.vista == Vista.hoje: VistaHoje {
+                    foco-hoje: root.foco-hoje;
+                    pomodoros-hoje: root.pomodoros-hoje;
+                    concluidas-hoje: root.concluidas-hoje;
+                }
+                if root.vista == Vista.registro: VistaRegistro { }
+                if root.vista == Vista.categorias: VistaCategorias { }
+                if root.vista == Vista.ajustes: VistaAjustes { }
+                if root.vista == Vista.projetos: VistaProjetos { }
+                if root.vista == Vista.habitos: VistaHabitos { }
+                if root.vista == Vista.atalhos: VistaAtalhos { }
             }
-            if root.vista == Vista.registro: VistaRegistro { }
-            if root.vista == Vista.categorias: VistaCategorias { }
-            if root.vista == Vista.ajustes: VistaAjustes { }
-            if root.vista == Vista.projetos: VistaProjetos { }
-            if root.vista == Vista.habitos: VistaHabitos { }
-            if root.vista == Vista.atalhos: VistaAtalhos { }
+            if root.painel: Rectangle {
+                width: 1px;
+                background: Tema.borda;
+            }
+            if root.painel: VistaPainel {
+                min-width: 479px;
+                preferred-width: 1120px;
+                horizontal-stretch: 1000;
+            }
         }
 
         if Tarefas.excluida != "" && root.vista == Vista.hoje: AvisoDeExclusao {
             x: 16px;
             y: parent.height - self.height - 16px;
-            width: parent.width - 32px;
+            width: coluna.width - 32px;
         }
     }
 }

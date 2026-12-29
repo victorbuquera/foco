@@ -48,6 +48,7 @@ impl App {
             app.fazer(Comando::DefinirEstimativa { tarefa_id: id.into(), minutos });
         }));
         tarefas.on_focar(ouvir!(self, |app, id| app.focar_na_tarefa(id)));
+        tarefas.on_mostrar(ouvir!(self, |app, id| app.mostrar_tarefa(id)));
         tarefas.on_definir_projeto(ouvir!(self, |app, id, projeto_id| {
             let projeto_id = (!projeto_id.is_empty()).then(|| projeto_id.into());
             app.fazer(Comando::DefinirProjeto { tarefa_id: id.into(), projeto_id });
@@ -141,6 +142,26 @@ impl App {
             Tipo::Cronometro => Comando::IniciarCronometro { tarefa_id },
             _ => Comando::IniciarPomodoro { tarefa_id },
         });
+    }
+
+    fn mostrar_tarefa(&self, id: SharedString) {
+        self.principal.global::<Navegacao>().invoke_ir(Vista::Hoje);
+        let esta_em = |lista: &VecModel<ItemTarefa>| lista.iter().any(|tarefa| tarefa.id == id);
+        let tarefas = self.principal.global::<Tarefas>();
+        if ![&self.pendentes, &self.depois, &self.concluidas].into_iter().any(|lista| esta_em(lista)) {
+            tarefas.set_buscando(false);
+            tarefas.set_busca(SharedString::new());
+            self.filtro.borrow_mut().texto.clear();
+            self.filtrar(SharedString::new());
+        }
+        if esta_em(&self.depois) {
+            tarefas.set_mostrar_depois(true);
+        } else if esta_em(&self.concluidas) {
+            tarefas.set_mostrar_concluidas(true);
+        }
+        tarefas.set_escolhida(id.clone());
+        tarefas.set_aberta(id.clone());
+        tarefas.set_procurada(id);
     }
 
     fn repetir_tarefa(&self, id: SharedString, repeticao: Option<Repeticao>) {

@@ -24,12 +24,16 @@ pub struct Ajustes {
     /// Onde ficam as notas de cada dia. Nula sem cofre e sem nenhuma escolhida.
     pub pasta_do_diario: Option<PathBuf>,
     pub estilo_do_timer: EstiloDoTimer,
+    /// Os números ao lado das tarefas. Nasce aberto.
+    pub painel_aberto: bool,
 }
 
 const LIGADO: &str = "ligado";
+const DESLIGADO: &str = "desligado";
 const INICIAR_COM_WINDOWS: &str = "iniciar_com_windows";
 const ESTILO_DO_TIMER: &str = "estilo_do_timer";
 const PILULA: &str = "pilula";
+const PAINEL_ABERTO: &str = "painel_aberto";
 
 impl Foco {
     pub(crate) fn consultar_ajustes(&self) -> Result<Ajustes, Erro> {
@@ -42,6 +46,7 @@ impl Foco {
                 Some(PILULA) => EstiloDoTimer::Pilula,
                 _ => EstiloDoTimer::Barrinha,
             },
+            painel_aberto: self.ajuste(PAINEL_ABERTO)?.as_deref() != Some(DESLIGADO),
         })
     }
 
@@ -54,8 +59,13 @@ impl Foco {
         self.consultar_ajustes()
     }
 
+    pub(crate) fn definir_painel_aberto(&self, aberto: bool) -> Result<Ajustes, Erro> {
+        self.guardar_ajuste(PAINEL_ABERTO, if aberto { LIGADO } else { DESLIGADO })?;
+        self.consultar_ajustes()
+    }
+
     pub(crate) fn definir_inicio_com_windows(&self, ligado: bool) -> Result<Ajustes, Erro> {
-        self.guardar_ajuste(INICIAR_COM_WINDOWS, if ligado { LIGADO } else { "desligado" })?;
+        self.guardar_ajuste(INICIAR_COM_WINDOWS, if ligado { LIGADO } else { DESLIGADO })?;
         // Por último: se o Windows recusar, a transação desfaz a preferência.
         if let Some(inicializacao) = &self.inicializacao {
             inicializacao.definir(ligado).map_err(Erro::Inicializacao)?;
@@ -124,6 +134,16 @@ mod tests {
         for estilo in [EstiloDoTimer::Pilula, EstiloDoTimer::Barrinha] {
             foco.executar(Comando::DefinirEstiloDoTimer { estilo }).unwrap();
             assert_eq!(foco.consultar_ajustes().unwrap().estilo_do_timer, estilo);
+        }
+    }
+
+    #[test]
+    fn o_painel_nasce_aberto_e_fica_como_o_usuario_deixou() {
+        let foco = Foco::em_memoria().unwrap();
+        assert!(foco.consultar_ajustes().unwrap().painel_aberto);
+        for aberto in [false, true] {
+            foco.executar(Comando::DefinirPainelAberto { aberto }).unwrap();
+            assert_eq!(foco.consultar_ajustes().unwrap().painel_aberto, aberto);
         }
     }
 

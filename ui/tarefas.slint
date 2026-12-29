@@ -15,6 +15,8 @@ export global Tarefas {
     in-out property <string> aberta;
     // A que recebe as teclas da lista. Pode ser uma subtarefa.
     in-out property <string> escolhida;
+    // A que se abriu pelo painel, até a lista rolar até ela.
+    in-out property <string> procurada;
     in-out property <bool> mostrar-depois;
     in-out property <bool> mostrar-concluidas;
     in-out property <bool> buscando;
@@ -35,6 +37,8 @@ export global Tarefas {
     callback excluir(string);
     callback desfazer-exclusao();
     callback focar(string);
+    // Abre o cartão, mesmo que o filtro ou uma parte fechada da lista o esconda.
+    callback mostrar(string);
     // Verdadeiro deixa para depois; falso traz para hoje.
     callback adiar(string, bool);
     callback escolher-estimativa(string, int);
@@ -661,4 +665,16 @@ export component CartaoTarefa inherits Alvo {
     }
 
     if root.escolhida: Contorno { border-radius: 12px; }
+
+    // O cartão pode ter acabado de surgir ou de crescer: o lugar dele só se sabe no quadro seguinte.
+    if Tarefas.procurada == tarefa.id: Rectangle {
+        Timer {
+            interval: 40ms;
+            running: true;
+            triggered => {
+                root.ensure-visible(ScrollBehavior.smooth);
+                Tarefas.procurada = "";
+            }
+        }
+    }
 }

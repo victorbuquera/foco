@@ -192,9 +192,18 @@ export global Navegacao {
             root.mostrar(Vista.hoje);
         }
     }
+    // O app pode não ter sido usado hoje, e aí não está na lista do registro.
+    public function abrir-app(nome: string, tempo: string, classe: Classe) {
+        root.ir(Vista.registro);
+        Registro.escolhido = nome;
+        Registro.tempo-do-escolhido = tempo;
+        Registro.classe-do-escolhido = classe;
+        Registro.procurar-escolhido();
+    }
     function mostrar(destino: Vista) {
         Teclado.recolher();
         root.vista = destino;
+        Registro.escolhido = "";
         if (destino == Vista.registro) {
             Registro.abrir();
         }
@@ -270,11 +279,17 @@ export global Registro {
     in property <[ParteDoDia]> partes;
     in property <[ItemUso]> usos;
     in property <[string]> categoria-aberta;
+    // O app em que se clicou no painel. Vazio quando não há nenhum.
+    in-out property <string> escolhido;
+    // Como em "8h28 em 7 dias".
+    in-out property <string> tempo-do-escolhido;
+    in-out property <Classe> classe-do-escolhido;
 
     callback abrir();
     callback alternar-rastreio();
     callback abrir-categoria(Classe);
     callback classificar(string, Classe) -> bool;
+    callback procurar-escolhido();
     callback remover(string);
 
     public pure function cor(classe: Classe) -> color {

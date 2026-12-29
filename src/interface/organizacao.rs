@@ -51,7 +51,7 @@ impl App {
         });
     }
 
-    fn filtrar(&self, projeto_id: SharedString) {
+    pub(super) fn filtrar(&self, projeto_id: SharedString) {
         self.filtro.borrow_mut().projeto_id = (!projeto_id.is_empty()).then(|| projeto_id.into());
         let resultado = self.atualizar_projetos().and_then(|_| self.atualizar_tarefas());
         self.mostrar_erro(resultado.err());

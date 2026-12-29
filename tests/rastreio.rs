@@ -357,6 +357,24 @@ fn lista_de_categorias_ja_vem_pronta_e_e_editavel() {
 }
 
 #[test]
+fn categoria_atual_e_a_que_o_nome_teria_se_aparecesse_agora() {
+    let cena = Cena::nova();
+    let atual = |nome: &str| match cena.executar(Comando::ConsultarCategoria { nome: nome.into() }) {
+        Resposta::Categoria(categoria) => categoria,
+        outra => panic!("resposta inesperada: {outra:?}"),
+    };
+    cena.ver(("Brave Browser", "Como vender mais - Blog de Teste - Brave"), MINUTO);
+    cena.ver(DESCONHECIDO, MINUTO);
+    cena.passar(3 * 24 * 60 * MINUTO);
+    assert_eq!(atual("Blog de Teste"), Categoria::Neutro);
+    cena.classificar("Brave Browser", Categoria::Trabalho);
+    assert_eq!(atual("Blog de Teste"), Categoria::Trabalho, "sem regra própria, segue a do navegador");
+    cena.classificar("Blog de Teste", Categoria::Distracao);
+    assert_eq!(atual("blog de teste"), Categoria::Distracao);
+    assert_eq!((atual("SketchUp"), atual("Nunca visto")), (Categoria::Neutro, Categoria::Neutro));
+}
+
+#[test]
 fn rastreio_continua_ligado_ao_reabrir_o_app() {
     let pasta = std::env::temp_dir().join(format!("foco-teste-{}", std::process::id()));
     let banco = pasta.join("foco.db");

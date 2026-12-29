@@ -3,7 +3,7 @@
 App de foco para Windows: tarefas, timer e um registro automático de onde o tempo foi. Feito em Rust, com
 interface em [Slint](https://slint.dev) e banco SQLite local.
 
-![Painel com o foco do dia, a linha do tempo, os apps mais usados e a constância](docs/prints/painel.png)
+![Janela do Foco, com as tarefas de hoje à esquerda e o painel à direita: foco do dia, linha do tempo, apps mais usados e constância](docs/prints/painel.png)
 
 <table>
   <tr>
@@ -39,7 +39,9 @@ Os dados dos prints são fictícios.
 - **Hábitos:** dias seguidos, recorde e como marcar um dia esquecido.
 - **Rastreio automático:** registra o app ou site que está na frente e separa trabalho, distração e neutro. A nota
   do dia, de 0 a 100, é a parte de foco no tempo de foco e distração.
-- **Painel:** o dia em faixas de dez minutos, os últimos 7 ou 30 dias, o melhor horário e a constância.
+- **Painel:** ao lado das tarefas, o dia em faixas de dez minutos, os últimos 7 ou 30 dias, o melhor horário e a
+  constância. Clicar numa tarefa dele abre o cartão dela na lista, e clicar num app abre o registro para mudar a
+  categoria. O botão "Painel" recolhe esse lado, e o Foco lembra como você deixou.
 - **Resumo no Obsidian:** quando o dia acaba, escreve os números dele no fim da nota do dia, na
   pasta que você escolher.
 - **Bandeja:** continua rodando depois de fechar a janela, até você escolher "Sair" no ícone. Pode iniciar com o
@@ -88,7 +90,8 @@ cargo test
 | `Win` `Alt` `N` | Anotar uma tarefa, em qualquer programa |
 | `Ctrl` `N` | Nova tarefa |
 | `Ctrl` `F` | Buscar |
-| `Ctrl` `1`, `2`, `3` | Hoje, Registro e Painel |
+| `Ctrl` `1`, `2` | Hoje e Registro |
+| `Ctrl` `3` | Mostrar ou recolher o painel |
 | `Ctrl` `Enter` | Focar na tarefa escolhida |
 | `Ctrl` `D` | Deixar a tarefa escolhida para depois ou trazer para hoje |
 | `Ctrl` `Z` | Desfazer a exclusão |

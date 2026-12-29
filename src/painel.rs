@@ -1,21 +1,17 @@
 //! O que o painel mostra: transforma as respostas do Foco em textos e desenhos.
 
-use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
 use foco::comandos::{DiaDoResumo, Faixa, Resumo, Sequencia, TempoDaTarefa, horario_da_faixa};
 use foco::texto::{contar, duracao_curta, tempo_de_uso};
-use slint::{ComponentHandle, PlatformError, SharedString, VecModel, Window};
+use slint::{ComponentHandle, Model, SharedString, VecModel};
 
 use crate::interface::{
-    BarraDeUso, BarraDoDia, ColunaDoDia, DadosDoPainel, DiaDoCalendario, HoraDoDia, JanelaPainel,
+    BarraDeUso, BarraDoDia, ColunaDoDia, DadosDoPainel, DiaDoCalendario, HoraDoDia, JanelaPrincipal,
     LinhaDeTarefa, MesDoCalendario, ResumoDaConstancia, ResumoDeHoje, ResumoDoPeriodo, classe, sincronizar,
 };
-use crate::lugar;
 
-/// Em pixels lógicos; o bastante para ver tudo sem rolar.
-const TAMANHO_DA_JANELA: [f32; 2] = [1120.0, 984.0];
 const MINUTO_MS: i64 = 60_000;
 const HORA_MS: i64 = 60 * MINUTO_MS;
 const FAIXA_MS: i64 = 10 * MINUTO_MS;
@@ -36,11 +32,9 @@ const MESES: [&str; 12] = [
     "novembro", "dezembro",
 ];
 
-/// A janela e as listas dela, mantidas entre atualizações para o Slint reaproveitar os elementos.
+/// As listas do painel, mantidas entre atualizações para o Slint reaproveitar os elementos.
 pub struct Quadro {
-    pub janela: JanelaPainel,
-    /// Depois da primeira vez, a janela abre onde foi deixada.
-    ja_abriu: Cell<bool>,
+    janela: JanelaPrincipal,
     horas: Rc<VecModel<SharedString>>,
     colunas: Rc<VecModel<ColunaDoDia>>,
     barras: Rc<VecModel<BarraDoDia>>,
@@ -52,10 +46,9 @@ pub struct Quadro {
 }
 
 impl Quadro {
-    pub fn novo() -> Result<Self, PlatformError> {
+    pub fn novo(janela: &JanelaPrincipal) -> Self {
         let quadro = Self {
-            janela: JanelaPainel::new()?,
-            ja_abriu: Cell::new(false),
+            janela: janela.clone_strong(),
             horas: Rc::default(),
             colunas: Rc::default(),
             barras: Rc::default(),
@@ -74,13 +67,13 @@ impl Quadro {
         dados.set_tarefas(quadro.tarefas.clone().into());
         dados.set_calendario(quadro.calendario.clone().into());
         dados.set_meses(quadro.meses.clone().into());
-        Ok(quadro)
+        quadro
     }
 
-    pub fn posicionar(&self, perto_de: &Window) {
-        if !self.ja_abriu.replace(true) {
-            lugar::centralizar(self.janela.window(), perto_de, TAMANHO_DA_JANELA);
-        }
+    /// De quem são os botões das listas, na ordem: um para cada app, e um ou dois para cada tarefa.
+    pub fn botoes(&self) -> (Vec<SharedString>, Vec<(SharedString, bool)>) {
+        let tarefas = self.tarefas.iter().map(|tarefa| (tarefa.id, tarefa.concluida));
+        (self.usos.iter().map(|uso| uso.nome).collect(), tarefas.collect())
     }
 
     pub fn mostrar(&self, resumo: &Resumo) {
@@ -307,6 +300,7 @@ fn outros_usos(resumo: &Resumo) -> String {
 
 fn desenhar_tarefa(tarefa: &TempoDaTarefa) -> LinhaDeTarefa {
     LinhaDeTarefa {
+        id: tarefa.id.as_str().into(),
         titulo: tarefa.titulo.as_str().into(),
         tempo: tempo_de_uso(tarefa.foco_ms).into(),
         pomodoros: tarefa.pomodoros as i32,

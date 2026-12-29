@@ -1,7 +1,10 @@
-import { Palette, ScrollView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { Tema, Icones } from "tema.slint";
-import { Registro, Classe } from "estado.slint";
-import { BarraDaNota, Botao, Icone, Marca, Opcao, Titulo, Total } from "componentes.slint";
+import { Registro, Classe, Navegacao } from "estado.slint";
+import {
+    BarraDaNota, Botao, BotaoIcone, Clicavel, Icone, Marca, Opcao, Titulo, Total
+} from "componentes.slint";
+import { Tarefas } from "tarefas.slint";
 
 export struct ResumoDeHoje {
     data: string,
@@ -74,6 +77,7 @@ export struct HoraDoDia {
 }
 
 export struct LinhaDeTarefa {
+    id: string,
     titulo: string,
     tempo: string,
     pomodoros: int,
@@ -472,6 +476,17 @@ component FocoPorDia inherits Rectangle {
     }
 }
 
+// O fundo passa dos lados do texto, que continua alinhado com o resto do cartão.
+component LinhaClicavel inherits Clicavel {
+    Rectangle {
+        x: -8px;
+        width: parent.width + 16px;
+        border-radius: 6px;
+        background: root.pressionado ? Tema.borda : root.sobre ? Tema.superficie-alta : transparent;
+    }
+    @children
+}
+
 component OndeFoi inherits VerticalLayout {
     property <ResumoDoPeriodo> periodo: DadosDoPainel.periodo;
     spacing: 14px;
@@ -504,31 +519,37 @@ component OndeFoi inherits VerticalLayout {
         Total { classe: Classe.distracao; valor: root.periodo.distracao; rotulo: "de distração"; }
     }
     if DadosDoPainel.usos.length > 0: VerticalLayout {
-        for uso in DadosDoPainel.usos: HorizontalLayout {
+        for uso in DadosDoPainel.usos: LinhaClicavel {
             height: 25px;
-            spacing: 12px;
-            Text {
-                width: 38%;
-                text: uso.nome;
-                color: Tema.texto;
-                font-size: 13px;
-                vertical-alignment: center;
-                overflow: elide;
+            descricao: uso.nome + ", " + uso.tempo + ". Abrir no registro";
+            clicado => {
+                Navegacao.abrir-app(uso.nome, uso.tempo + " em " + root.periodo.dias + " dias", uso.classe);
             }
-            Rectangle {
-                horizontal-stretch: 1;
-                Rectangle {
-                    x: 0px;
-                    width: Math.max(3px, parent.width * uso.parte);
-                    height: 8px;
-                    border-radius: 2px;
-                    background: Registro.cor(uso.classe);
+            HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    width: 38%;
+                    text: uso.nome;
+                    color: Tema.texto;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    overflow: elide;
                 }
-            }
-            Suave {
-                width: 50px;
-                text: uso.tempo;
-                horizontal-alignment: right;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    Rectangle {
+                        x: 0px;
+                        width: Math.max(3px, parent.width * uso.parte);
+                        height: 8px;
+                        border-radius: 2px;
+                        background: Registro.cor(uso.classe);
+                    }
+                }
+                Suave {
+                    width: 50px;
+                    text: uso.tempo;
+                    horizontal-alignment: right;
+                }
             }
         }
         if root.periodo.outros-usos != "": Suave {
@@ -585,50 +606,71 @@ component TarefasComFoco inherits VerticalLayout {
     }
     for tarefa in DadosDoPainel.tarefas: HorizontalLayout {
         height: 30px;
-        spacing: 10px;
-        VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 16px;
-                height: 16px;
-                border-radius: 5px;
-                border-width: tarefa.concluida ? 0px : 1.5px;
-                border-color: #5a5a5a;
-                background: tarefa.concluida ? Tema.recompensa : transparent;
-                if tarefa.concluida: Icone {
-                    desenho: Icones.certo;
-                    tamanho: 12px;
-                    traco: 2.4px;
-                    cor: Tema.fundo;
+        spacing: 6px;
+        LinhaClicavel {
+            horizontal-stretch: 1;
+            descricao: tarefa.titulo + ", " + tarefa.tempo + " de foco. Abrir na lista";
+            clicado => { Tarefas.mostrar(tarefa.id); }
+            HorizontalLayout {
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 16px;
+                        height: 16px;
+                        border-radius: 5px;
+                        border-width: tarefa.concluida ? 0px : 1.5px;
+                        border-color: #5a5a5a;
+                        background: tarefa.concluida ? Tema.recompensa : transparent;
+                        if tarefa.concluida: Icone {
+                            desenho: Icones.certo;
+                            tamanho: 12px;
+                            traco: 2.4px;
+                            cor: Tema.fundo;
+                        }
+                    }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 40px;
+                    text: tarefa.titulo;
+                    color: Tarefas.em-foco == tarefa.id ? Tema.foco : Tema.texto;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    width: 34px;
+                    spacing: 5px;
+                    visible: tarefa.pomodoros > 0;
+                    accessible-role: text;
+                    accessible-label: tarefa.pomodoros + (tarefa.pomodoros == 1 ? " pomodoro" : " pomodoros");
+                    VerticalLayout {
+                        alignment: center;
+                        Colchete { width: 12px; height: 12px; traco: 2px; braco: 4px; }
+                    }
+                    Suave { text: tarefa.pomodoros; accessible-role: none; }
+                }
+                Suave {
+                    width: 46px;
+                    text: tarefa.tempo;
+                    color: Tema.texto;
+                    horizontal-alignment: right;
                 }
             }
         }
-        Text {
-            horizontal-stretch: 1;
-            min-width: 40px;
-            text: tarefa.titulo;
-            color: Tema.texto;
-            font-size: 13px;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        HorizontalLayout {
-            width: 34px;
-            spacing: 5px;
-            visible: tarefa.pomodoros > 0;
-            accessible-role: text;
-            accessible-label: tarefa.pomodoros + (tarefa.pomodoros == 1 ? " pomodoro" : " pomodoros");
-            VerticalLayout {
-                alignment: center;
-                Colchete { width: 12px; height: 12px; traco: 2px; braco: 4px; }
+        VerticalLayout {
+            width: 28px;
+            alignment: center;
+            if !tarefa.concluida: BotaoIcone {
+                descricao: "Focar em " + tarefa.titulo;
+                desenho: Icones.play;
+                cheio: true;
+                icone: 12px;
+                cor: Tarefas.em-foco == tarefa.id ? Tema.foco : Tema.texto-suave;
+                cor-sobre: Tema.foco;
+                clicado => { Tarefas.focar(tarefa.id); }
             }
-            Suave { text: tarefa.pomodoros; accessible-role: none; }
-        }
-        Suave {
-            width: 46px;
-            text: tarefa.tempo;
-            color: Tema.texto;
-            horizontal-alignment: right;
         }
     }
 }
@@ -684,38 +726,23 @@ component NumeroDoPeriodo inherits HorizontalLayout {
     Suave { text: root.rotulo; }
 }
 
-export component JanelaPainel inherits Window {
-    in property <image> icone;
-    in property <string> erro;
+export component VistaPainel inherits Rectangle {
     property <ResumoDoPeriodo> periodo: DadosDoPainel.periodo;
-    // Metade de uma tela comum.
-    property <bool> estreito: rolagem.visible-width < 1000px;
-    title: "Painel do Foco";
-    icon: root.icone;
-    background: Tema.fundo;
-    default-font-family: Tema.fonte-texto;
-    default-font-size: 14px;
-    min-width: 900px;
-    min-height: 560px;
-    init => { Palette.color-scheme = ColorScheme.dark; }
+    // Mais estreito que isto, os cartões não caberiam lado a lado: aí ele rola para o lado.
+    property <length> largura: Math.max(rolagem.visible-width, 900px);
+    property <bool> estreito: root.largura < 1000px;
 
     rolagem := ScrollView {
-        horizontal-scrollbar-policy: always-off;
-        content-width: self.visible-width;
+        width: 100%;
+        height: 100%;
+        content-width: root.largura;
         VerticalLayout {
-            width: rolagem.visible-width;
+            width: root.largura;
             height: Math.max(rolagem.visible-height, self.preferred-height);
             padding: 28px;
             padding-top: 20px;
             padding-bottom: 24px;
             spacing: 14px;
-
-            if root.erro != "": Text {
-                text: root.erro;
-                color: Tema.perigo;
-                font-size: 13px;
-                wrap: word-wrap;
-            }
 
             Hoje { estreito: root.estreito; }
 

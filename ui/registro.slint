@@ -1,5 +1,5 @@
 import { Tema, Icones } from "tema.slint";
-import { Registro, Classe, ItemUso, Navegacao, Vista } from "estado.slint";
+import { Registro, Classe, ItemUso, Navegacao, Vista, Teclado } from "estado.slint";
 import {
     Adicionar, Icone, Clicavel, Botao, BotaoIcone, BarraDaNota, Cabecalho, Marca, Opcao, Rolagem, Titulo, Total
 } from "componentes.slint";
@@ -208,8 +208,60 @@ component LinhaUso inherits HorizontalLayout {
     }
 }
 
+component AppEscolhido inherits Rectangle {
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Tema.foco;
+    background: Tema.superficie;
+    height: corpo.preferred-height;
+    corpo := VerticalLayout {
+        padding: 12px;
+        padding-top: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        HorizontalLayout {
+            height: 30px;
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                min-width: 40px;
+                text: Registro.escolhido;
+                color: Tema.texto;
+                font-size: 14px;
+                font-weight: 600;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                SeletorClasse { nome: Registro.escolhido; classe: Registro.classe-do-escolhido; }
+            }
+            VerticalLayout {
+                alignment: center;
+                BotaoIcone {
+                    descricao: "Fechar";
+                    desenho: Icones.fechar;
+                    icone: 13px;
+                    clicado => {
+                        Teclado.recolher();
+                        Registro.escolhido = "";
+                    }
+                }
+            }
+        }
+        Text {
+            text: Registro.tempo-do-escolhido + ". A categoria nova vale de hoje em diante.";
+            color: Tema.texto-suave;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
+}
+
 export component VistaRegistro inherits VerticalLayout {
     spacing: 12px;
+
+    if Registro.escolhido != "": AppEscolhido { }
 
     PainelNota { }
 

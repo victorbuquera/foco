@@ -52,6 +52,7 @@ fn ajustes_podem_ser_mudados_por_json() {
             "resumo_no_obsidian": true,
             "pasta_do_diario": null,
             "estilo_do_timer": "barrinha",
+            "painel_aberto": true,
         }})
     );
 }

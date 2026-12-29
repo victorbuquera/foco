@@ -41,6 +41,8 @@ impl Uso {
         let hora = Rc::new(Cell::new(1_781_524_800_000));
         let relogio = hora.clone();
         let foco = Foco::em_memoria_com_relogio(move || relogio.get()).unwrap();
+        // A maioria dos testes é da coluna das tarefas, sozinha na janela.
+        foco.executar(Comando::DefinirPainelAberto { aberto: false }).unwrap();
         let app = App::novo(foco, instancia).unwrap();
         app.principal.window().set_size(PhysicalSize::new(420, 740));
         app.flutuante.window().set_size(PhysicalSize::new(472, 92));
@@ -1526,4 +1528,246 @@ fn anotar_poe_a_tarefa_em_hoje_ou_em_depois() {
     uso.apertar_em(janela, Key::Escape);
     assert!(!janela.is_visible());
     assert_eq!(uso.app.anotar.get_texto(), "c", "o que foi escrito espera a próxima vez");
+}
+
+impl Uso {
+    /// A janela inteira, com as tarefas à esquerda e o painel à direita.
+    fn com_painel(titulos: &[&str]) -> Self {
+        let uso = Self::com_tarefas(titulos);
+        uso.app.mostrar_painel(true);
+        uso.app.principal.window().set_size(PhysicalSize::new(1540, 984));
+        uso.desenhar();
+        uso
+    }
+
+    fn painel(&self) -> DadosDoPainel<'_> {
+        self.app.principal.global::<DadosDoPainel>()
+    }
+
+    /// Foca na tarefa por alguns minutos e encerra.
+    fn trabalhar(&self, tarefa: &str, minutos: i64) {
+        self.focar(tarefa);
+        self.passar(minutos * 60_000);
+        self.fazer(Comando::EncerrarSessao);
+    }
+
+    fn usar(&self, programa: &str, minutos: i64) {
+        // O que passa muito tempo sem leitura não conta: o Foco podia estar fechado.
+        for _ in 0..minutos * 12 {
+            let (programa, titulo) = (programa.into(), programa.into());
+            self.app.foco.executar(Comando::RegistrarJanela { programa, titulo, parado_ms: 0 }).unwrap();
+            self.hora.set(self.hora.get() + 5_000);
+        }
+        self.app.atualizar_tudo().unwrap();
+        self.desenhar();
+    }
+
+    /// Espera a lista deslizar.
+    fn esperar(&self, ms: u64) {
+        for _ in 0..ms / 20 {
+            std::thread::sleep(Duration::from_millis(20));
+            self.desenhar();
+        }
+    }
+}
+
+#[test]
+fn ctrl_3_mostra_e_recolhe_o_painel_na_mesma_janela() {
+    let uso = Uso::com_tarefas(&["Editar"]);
+    let janela = uso.app.principal.window();
+    let largura = || janela.size().width;
+    // Cabe em qualquer monitor: o de quem roda os testes também limita a janela.
+    let estreita = PhysicalSize::new(420, 500);
+    janela.set_size(estreita);
+    uso.ctrl("3");
+    assert!(uso.app.principal.get_painel());
+    assert!(largura() > 900, "a janela cresce para os dois caberem");
+    let aberta = largura();
+    uso.ctrl("3");
+    assert!(!uso.app.principal.get_painel());
+    assert_eq!(janela.size(), estreita, "volta ao tamanho que o usuário tinha deixado");
+    uso.ctrl("3");
+    assert_eq!(largura(), aberta);
+
+    let Resposta::Ajustes(ajustes) = uso.app.foco.executar(Comando::ConsultarAjustes).unwrap() else { panic!() };
+    assert!(ajustes.painel_aberto);
+}
+
+#[test]
+fn com_o_painel_as_tarefas_continuam_do_mesmo_tamanho() {
+    let uso = Uso::com_painel(&["Editar"]);
+    // O botão de abrir o cartão, na ponta direita da coluna de 420.
+    uso.clicar(383.0, 276.0);
+    assert_eq!(uso.tarefas().get_aberta(), uso.id("Editar"));
+    uso.app.principal.window().set_size(PhysicalSize::new(900, 700));
+    uso.desenhar();
+    uso.clicar(383.0, 276.0);
+    assert_eq!(uso.tarefas().get_aberta(), "");
+}
+
+#[test]
+fn o_painel_acompanha_as_tarefas_na_hora() {
+    let uso = Uso::com_painel(&["Editar"]);
+    uso.trabalhar("Editar", 20);
+    let linhas: Vec<_> = uso.painel().get_tarefas().iter().collect();
+    assert_eq!(linhas.len(), 1);
+    assert_eq!((linhas[0].id.clone(), linhas[0].tempo.as_str()), (uso.id("Editar"), "20min"));
+    uso.tarefas().invoke_alternar(uso.id("Editar"), true);
+    assert!(uso.painel().get_tarefas().row_data(0).unwrap().concluida);
+    assert_eq!(uso.painel().get_hoje().tarefas_feitas, 1);
+}
+
+#[test]
+fn escondido_o_painel_nao_consulta_e_volta_atualizado() {
+    let uso = Uso::com_painel(&["Editar"]);
+    uso.focar("Editar");
+    uso.ctrl("m");
+    uso.hora.set(uso.hora.get() + 10 * 60_000);
+    uso.app.atualizar_quadro().unwrap();
+    assert_eq!(uso.painel().get_tarefas().row_count(), 0);
+    uso.app.abrir().unwrap();
+    assert_eq!(uso.painel().get_tarefas().row_data(0).unwrap().tempo, "10min");
+}
+
+#[test]
+fn a_tarefa_do_painel_se_abre_mesmo_escondida_na_lista() {
+    let uso = Uso::com_painel(&["Editar", "Exportar", "Enviar"]);
+    uso.criar_projeto("Casamentos");
+    uso.criar("Álbum", Some("Casamentos"));
+    uso.tarefas().invoke_adiar(uso.id("Exportar"), true);
+    uso.tarefas().invoke_alternar(uso.id("Enviar"), true);
+    let (editar, exportar, enviar) = (uso.id("Editar"), uso.id("Exportar"), uso.id("Enviar"));
+
+    uso.filtrar("Casamentos");
+    uso.ctrl("f");
+    uso.digitar("alb");
+    uso.ir(Vista::Registro);
+    uso.tarefas().invoke_mostrar(editar.clone());
+    uso.desenhar();
+    assert_eq!((uso.vista(), uso.tarefas().get_aberta()), (Vista::Hoje, editar));
+    assert_eq!((uso.tarefas().get_busca().as_str(), uso.tarefas().get_buscando()), ("", false));
+    assert_eq!(uso.projetos().get_filtro(), "");
+    assert_eq!(uso.pendentes(), ["Editar", "Álbum"]);
+
+    uso.tarefas().invoke_mostrar(exportar.clone());
+    assert!(uso.tarefas().get_mostrar_depois());
+    assert_eq!(uso.tarefas().get_aberta(), exportar);
+    uso.tarefas().invoke_mostrar(enviar.clone());
+    assert!(uso.tarefas().get_mostrar_concluidas());
+    assert_eq!(uso.tarefas().get_aberta(), enviar);
+
+    uso.filtrar("Casamentos");
+    uso.tarefas().invoke_mostrar(uso.id("Álbum"));
+    assert_eq!(uso.projetos().get_filtro(), uso.projeto("Casamentos"), "à vista, o filtro fica");
+}
+
+#[test]
+fn a_lista_rola_ate_a_tarefa_aberta_pelo_painel() {
+    let titulos: Vec<_> = (1..=30).map(|numero| format!("Tarefa {numero}")).collect();
+    let uso = Uso::com_painel(&titulos.iter().map(String::as_str).collect::<Vec<_>>());
+    uso.criar_projeto("Casamentos");
+    uso.criar("Álbum", Some("Casamentos"));
+    // Fora a etiqueta do alto da lista, a bolinha do projeto só aparece no cartão dela, o último.
+    let a_vista = || {
+        let foto = uso.app.principal.window().take_snapshot().unwrap();
+        let mut linhas = foto.as_slice().chunks(foto.width() as usize).skip(300);
+        linhas.any(|linha| linha[..420].iter().any(|ponto| (ponto.r, ponto.g, ponto.b) == (0x98, 0x87, 0xef)))
+    };
+    assert!(!a_vista());
+    uso.tarefas().invoke_mostrar(uso.id("Álbum"));
+    uso.esperar(600);
+    assert_eq!(uso.tarefas().get_procurada(), "");
+    assert!(a_vista());
+}
+
+#[test]
+fn o_app_do_painel_abre_no_registro_e_a_categoria_nova_corrige_o_grafico() {
+    let uso = Uso::com_painel(&[]);
+    uso.fazer(Comando::IniciarRastreio);
+    uso.usar("Editor de Teste", 10);
+    let barra = || uso.painel().get_usos().row_data(0).unwrap();
+    assert_eq!((barra().nome.as_str(), barra().classe), ("Editor de Teste", Classe::Neutro));
+
+    uso.app.principal.global::<Navegacao>().invoke_abrir_app(barra().nome, "10min em 7 dias".into(), barra().classe);
+    uso.desenhar();
+    let registro = uso.app.principal.global::<Registro>();
+    assert_eq!((uso.vista(), registro.get_escolhido().as_str()), (Vista::Registro, "Editor de Teste"));
+    assert!(registro.invoke_classificar("Editor de Teste".into(), Classe::Trabalho));
+    assert_eq!(registro.get_classe_do_escolhido(), Classe::Trabalho);
+    assert_eq!(barra().classe, Classe::Trabalho);
+
+    // Dos dias anteriores vem a categoria antiga; a que aparece para mudar é a de agora.
+    uso.app.principal.global::<Navegacao>().invoke_abrir_app(barra().nome, "".into(), Classe::Neutro);
+    assert_eq!(registro.get_classe_do_escolhido(), Classe::Trabalho);
+    uso.ctrl("1");
+    assert_eq!(registro.get_escolhido(), "");
+}
+
+#[test]
+fn sem_regra_o_app_do_painel_mostra_a_categoria_de_hoje() {
+    let uso = Uso::com_painel(&[]);
+    uso.fazer(Comando::IniciarRastreio);
+    uso.usar("Editor de Teste", 10);
+    let registro = uso.app.principal.global::<Registro>();
+    let abrir = |nome: &str| {
+        uso.app.principal.global::<Navegacao>().invoke_abrir_app(nome.into(), "".into(), Classe::Distracao);
+        registro.get_classe_do_escolhido()
+    };
+    assert!(registro.invoke_classificar("Editor de Teste".into(), Classe::Distracao));
+    assert_eq!(abrir("Editor de Teste"), Classe::Distracao);
+    // Os dias anteriores continuam como distração, mas dali em diante ele é neutro.
+    registro.invoke_remover("Editor de Teste".into());
+    assert_eq!(registro.get_classe_do_escolhido(), Classe::Neutro);
+    assert_eq!(abrir("Editor de Teste"), Classe::Neutro);
+    assert_eq!(abrir("App de Ontem"), Classe::Neutro);
+}
+
+#[test]
+fn iniciar_o_rastreio_pela_bandeja_nao_leva_os_atalhos_do_botao_do_painel() {
+    let uso = Uso::com_painel(&[]);
+    let teclado = uso.app.principal.global::<Teclado>();
+    // Sem tarefas nem apps, só "30 dias" e "7 dias" vêm depois do botão de iniciar.
+    for _ in 0..3 {
+        uso.com(&[Key::Shift], Key::Backtab);
+    }
+    assert!(teclado.get_num_botao());
+    uso.fazer(Comando::IniciarRastreio);
+    uso.desenhar();
+    assert!(teclado.get_na_janela());
+    uso.ctrl("2");
+    assert_eq!(uso.vista(), Vista::Registro);
+}
+
+#[test]
+fn os_atalhos_continuam_quando_o_painel_some_com_o_foco() {
+    let uso = Uso::com_painel(&[]);
+    let teclado = uso.app.principal.global::<Teclado>();
+    // Para trás, o primeiro botão é o último do painel.
+    uso.com(&[Key::Shift], Key::Backtab);
+    assert!(teclado.get_num_botao());
+    uso.app.mostrar_painel(false);
+    uso.desenhar();
+    assert!(teclado.get_na_janela());
+    uso.ctrl("2");
+    assert_eq!(uso.vista(), Vista::Registro);
+}
+
+#[test]
+fn quando_as_tarefas_do_painel_trocam_de_lugar_o_foco_nao_passa_para_outra() {
+    let uso = Uso::com_painel(&["Editar", "Exportar"]);
+    uso.trabalhar("Editar", 20);
+    uso.trabalhar("Exportar", 10);
+    let teclado = uso.app.principal.global::<Teclado>();
+    let primeira = || uso.painel().get_tarefas().row_data(0).unwrap().id;
+    uso.focar("Exportar");
+    uso.com(&[Key::Shift], Key::Backtab);
+    uso.passar(5 * 60_000);
+    uso.app.atualizar_quadro().unwrap();
+    assert_eq!(primeira(), uso.id("Editar"));
+    assert!(teclado.get_num_botao(), "sem troca, o foco fica");
+    uso.passar(8 * 60_000);
+    uso.app.atualizar_quadro().unwrap();
+    uso.desenhar();
+    assert_eq!(primeira(), uso.id("Exportar"));
+    assert!(teclado.get_na_janela());
 }

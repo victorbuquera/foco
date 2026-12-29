@@ -12,7 +12,7 @@ use foco::icone;
 use foco::janela::{self, Janela, Observador};
 use foco::texto::{duracao_curta, horario, tempo_de_uso};
 use slint::{
-    CloseRequestResponse, ComponentHandle, Global, Image, Model, PhysicalPosition, PlatformError,
+    CloseRequestResponse, ComponentHandle, Global, Image, LogicalSize, Model, PhysicalPosition, PlatformError,
     SharedPixelBuffer, SharedString, TimerMode, VecModel,
 };
 use windows::Win32::Foundation::HWND;
@@ -59,6 +59,9 @@ const CANTOS: u32 = 4;
 const LADO_DO_ICONE: u32 = 64;
 /// Encolhida, em pixels lógicos.
 const TAMANHO_DA_PILULA: [f32; 2] = [340.0, 44.0];
+/// Em pixels lógicos. Com o painel, o bastante para ver tudo sem rolar.
+const TAMANHO_COM_PAINEL: [f32; 2] = [1540.0, 984.0];
+const TAMANHO_SEM_PAINEL: [f32; 2] = [420.0, 740.0];
 
 struct App {
     foco: Foco,
@@ -76,6 +79,8 @@ struct App {
     /// O painel com os números de hoje e dos últimos dias.
     quadro: Quadro,
     dias_do_quadro: Cell<u32>,
+    /// O tamanho em que o usuário deixou a janela com o painel recolhido e com ele aberto.
+    tamanhos: Cell<[Option<LogicalSize>; 2]>,
     bandeja: Bandeja,
     pendentes: Rc<VecModel<ItemTarefa>>,
     depois: Rc<VecModel<ItemTarefa>>,
@@ -145,9 +150,12 @@ pub fn rodar(foco: Foco, instancia: Instancia, na_bandeja: bool) -> Result<(), B
         }),
     ];
 
+    if app.principal.get_painel() {
+        lugar::centralizar(app.principal.window(), TAMANHO_COM_PAINEL);
+    }
     app.bandeja.show()?;
     if !na_bandeja {
-        app.principal.show()?;
+        app.mostrar_principal()?;
     }
     slint::run_event_loop()?;
     app.bandeja.hide()?;
@@ -161,19 +169,21 @@ pub fn rodar(foco: Foco, instancia: Instancia, na_bandeja: bool) -> Result<(), B
 
 impl App {
     fn novo(foco: Foco, instancia: Instancia) -> Result<Rc<Self>, Box<dyn Error>> {
+        let principal = JanelaPrincipal::new()?;
         let app = Rc::new(App {
             foco,
             instancia,
             observador: Observador::novo(),
-            principal: JanelaPrincipal::new()?,
+            quadro: Quadro::novo(&principal),
+            principal,
             flutuante: JanelaFlutuante::new()?,
             pilula: JanelaPilula::new()?,
             estilo: Cell::default(),
             aviso: JanelaAviso::new()?,
             anotar: JanelaAnotar::new()?,
             antes_de_anotar: Cell::default(),
-            quadro: Quadro::novo()?,
             dias_do_quadro: Cell::new(7),
+            tamanhos: Cell::default(),
             bandeja: Bandeja::new()?,
             pendentes: Rc::default(),
             depois: Rc::default(),
@@ -241,6 +251,10 @@ impl App {
         registro.on_classificar(ouvir!(self, |app, nome, classe| {
             app.fazer(Comando::DefinirCategoria { nome: nome.into(), categoria: categoria(classe) })
         }));
+        registro.on_procurar_escolhido(ao_chamar(self, |app| {
+            let resultado = app.atualizar_categorias();
+            app.mostrar_erro(resultado.err());
+        }));
         registro.on_remover(ouvir!(self, |app, nome| {
             app.fazer(Comando::RemoverCategoria { nome: nome.into() });
         }));
@@ -289,7 +303,7 @@ impl App {
     }
 
     fn ligar_quadro(self: &Rc<Self>) {
-        let dados = self.quadro.janela.global::<DadosDoPainel>();
+        let dados = self.principal.global::<DadosDoPainel>();
         dados.on_iniciar_rastreio(ao_chamar(self, |app| {
             app.fazer(Comando::IniciarRastreio);
         }));
@@ -299,12 +313,11 @@ impl App {
             app.mostrar_erro(resultado.err());
         }));
 
-        let abrir = |app: &App| {
-            let resultado = app.abrir_quadro();
-            app.mostrar_erro(resultado.err());
-        };
-        self.principal.on_abrir_painel(ao_chamar(self, abrir));
-        self.bandeja.on_abrir_painel(ao_chamar(self, abrir));
+        self.principal.on_alternar_painel(ao_chamar(self, |app| app.mostrar_painel(!app.principal.get_painel())));
+        self.bandeja.on_abrir_painel(ao_chamar(self, |app| match app.abrir() {
+            Ok(()) => app.mostrar_painel(true),
+            Err(erro) => app.mostrar_erro(Some(erro)),
+        }));
     }
 
     /// Sem nenhuma janela, o app continua na bandeja: o aviso, o rastreio e o atalho precisam dele aberto.
@@ -345,12 +358,7 @@ impl App {
         for Janela { programa, titulo, parado_ms } in self.observador.novas() {
             self.foco.executar(Comando::RegistrarJanela { programa, titulo, parado_ms })?;
         }
-        let janelas = [
-            self.principal.window(),
-            self.flutuante.window(),
-            self.pilula.window(),
-            self.quadro.janela.window(),
-        ];
+        let janelas = [self.principal.window(), self.flutuante.window(), self.pilula.window()];
         // Com tudo fechado, ainda é preciso avisar que o tempo acabou.
         if self.fase() != Fase::Ociosa || janelas.iter().any(|janela| janela.is_visible()) {
             self.atualizar_painel()?;
@@ -391,8 +399,7 @@ impl App {
 
     fn mostrar_erro(&self, erro: Option<impl ToString>) {
         let erro = SharedString::from(erro.map(|erro| erro.to_string()).unwrap_or_default());
-        self.principal.set_erro(erro.clone());
-        self.quadro.janela.set_erro(erro);
+        self.principal.set_erro(erro);
     }
 
     /// Começar outra sessão encerra a que estiver aberta; o tempo já feito fica gravado.
@@ -466,7 +473,6 @@ impl App {
         }
         let imagem = imagem_do_icone(acesos);
         self.principal.set_icone(imagem.clone());
-        self.quadro.janela.set_icone(imagem.clone());
         self.flutuante.set_icone(imagem);
     }
 
@@ -509,6 +515,16 @@ impl App {
         let Resposta::Categorias(regras) = self.foco.executar(Comando::ListarCategorias)? else {
             unreachable!("ListarCategorias sempre devolve Categorias");
         };
+        let registro = self.principal.global::<Registro>();
+        let escolhido = registro.get_escolhido();
+        if !escolhido.is_empty() {
+            // O painel mostra a categoria que o app tinha nos outros dias; a que se muda é a de agora.
+            let comando = Comando::ConsultarCategoria { nome: escolhido.into() };
+            let Resposta::Categoria(atual) = self.foco.executar(comando)? else {
+                unreachable!("ConsultarCategoria sempre devolve Categoria");
+            };
+            registro.set_classe_do_escolhido(classe(atual));
+        }
         let nomes = regras.into_iter().filter(|r| r.categoria == self.categoria.get()).map(|r| r.nome.into());
         sincronizar(&self.nomes, nomes.collect());
         Ok(())
@@ -525,6 +541,7 @@ impl App {
         na_tela.set_pasta_do_diario(pasta.to_string_lossy().as_ref().into());
         na_tela.set_pilula(ajustes.estilo_do_timer == EstiloDoTimer::Pilula);
         self.estilo.set(ajustes.estilo_do_timer);
+        self.principal.set_painel(ajustes.painel_aberto);
         Ok(())
     }
 
@@ -537,8 +554,8 @@ impl App {
     }
 
     fn quadro_a_vista(&self) -> bool {
-        let janela = self.quadro.janela.window();
-        janela.is_visible() && !janela.is_minimized()
+        let janela = self.principal.window();
+        self.principal.get_painel() && janela.is_visible() && !janela.is_minimized()
     }
 
     fn atualizar_quadro(&self) -> Result<(), Erro> {
@@ -549,7 +566,12 @@ impl App {
         let Resposta::Resumo(resumo) = self.foco.executar(comando)? else {
             unreachable!("ConsultarResumo sempre devolve Resumo");
         };
+        let botoes = self.quadro.botoes();
         self.quadro.mostrar(&resumo);
+        // O botão que tinha o foco pode ter sumido, e os atalhos iriam junto.
+        if self.quadro.botoes() != botoes && self.principal.global::<Teclado>().get_num_botao() {
+            self.principal.invoke_recolher_foco();
+        }
         Ok(())
     }
 
@@ -576,7 +598,11 @@ impl App {
         }
         self.observador.ligar(ativo);
         self.principal.global::<Registro>().set_rastreando(ativo);
-        self.quadro.janela.global::<DadosDoPainel>().set_rastreando(ativo);
+        self.principal.global::<DadosDoPainel>().set_rastreando(ativo);
+        // Os botões de iniciar somem, e o foco que estivesse num deles levaria os atalhos junto.
+        if self.principal.global::<Teclado>().get_num_botao() {
+            self.principal.invoke_recolher_foco();
+        }
         self.bandeja.set_rastreando(ativo);
         self.bandeja.set_icone(imagem_do_icone(if ativo { CANTOS } else { 0 }));
     }
@@ -630,18 +656,57 @@ impl App {
     }
 
     /// Mostra a janela, esteja ela fechada, minimizada, atrás de outra ou no modo foco.
-    fn abrir(&self) -> Result<(), PlatformError> {
+    fn abrir(&self) -> Result<(), Box<dyn Error>> {
         if self.no_modo_foco() {
             self.sair_do_modo_foco()?;
         }
-        mostrar_na_frente(&self.principal)
+        // Minimizada, ela ainda não conta como à vista, e o painel voltaria com os números de antes.
+        mostrar_na_frente(&self.principal)?;
+        self.mostrar_principal()
     }
 
-    fn abrir_quadro(&self) -> Result<(), Box<dyn Error>> {
-        self.quadro.posicionar(self.principal.window());
-        mostrar_na_frente(&self.quadro.janela)?;
+    /// Enquanto a janela está escondida, o painel não acompanha os números.
+    fn mostrar_principal(&self) -> Result<(), Box<dyn Error>> {
+        self.principal.show()?;
         self.atualizar_quadro()?;
         Ok(self.atualizar_sequencia()?)
+    }
+
+    /// As tarefas ficam onde estão, e a janela cresce ou encolhe do lado delas.
+    fn mostrar_painel(&self, aberto: bool) {
+        if self.principal.get_painel() == aberto {
+            return;
+        }
+        // Um botão do painel some com o foco junto.
+        if self.principal.global::<Teclado>().get_num_botao() {
+            self.principal.invoke_recolher_foco();
+        }
+        let janela = self.principal.window();
+        let escala = janela.scale_factor();
+        let maximizada = janela.is_maximized();
+        let restaurado = if maximizada { lugar::tamanho_restaurado(janela) } else { Some(janela.size()) };
+        if !self.fazer(Comando::DefinirPainelAberto { aberto }) {
+            return;
+        }
+        let mut tamanhos = self.tamanhos.get();
+        if let Some(tamanho) = restaurado {
+            tamanhos[usize::from(!aberto)] = Some(tamanho.to_logical(escala));
+            self.tamanhos.set(tamanhos);
+        }
+        let novo = tamanhos[usize::from(aberto)].unwrap_or_else(|| {
+            let [largura, altura] = if aberto { TAMANHO_COM_PAINEL } else { TAMANHO_SEM_PAINEL };
+            LogicalSize::new(largura, altura)
+        });
+        let novo = novo.to_physical(escala);
+        if maximizada && aberto {
+            lugar::redimensionar_restaurada(janela, novo);
+            return;
+        }
+        if maximizada {
+            // Recolhido, o que está na tela inteira seria quase todo vazio.
+            janela.set_maximized(false);
+        }
+        lugar::redimensionar(janela, novo);
     }
 
     fn no_modo_foco(&self) -> bool {
@@ -675,15 +740,15 @@ impl App {
         self.principal.hide()
     }
 
-    fn sair_do_modo_foco(&self) -> Result<(), PlatformError> {
+    fn sair_do_modo_foco(&self) -> Result<(), Box<dyn Error>> {
         if self.pilula.window().is_visible() {
             self.posicao_pilula.set(Some(self.pilula.window().position()));
         } else if let Some(posicao) = posicao_na_tela(&self.flutuante) {
             self.posicao_flutuante.set(Some(posicao));
         }
-        self.principal.show()?;
+        self.mostrar_principal()?;
         self.pilula.hide()?;
-        self.flutuante.hide()
+        Ok(self.flutuante.hide()?)
     }
 }
 

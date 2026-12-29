@@ -1,4 +1,4 @@
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +53,22 @@ impl Foco {
         let regras = consulta
             .query_map([], |linha| Ok(Regra { nome: linha.get(0)?, categoria: linha.get(1)? }))?;
         Ok(regras.collect::<Result<_, _>>()?)
+    }
+
+    /// Sem regra própria, um site segue a do navegador. Por isso vale a última janela em que o nome apareceu.
+    pub(crate) fn categoria_atual(&self, nome: &str) -> Result<Categoria, Erro> {
+        let regras = self.listar_categorias()?;
+        if let Some(regra) = regras.iter().find(|regra| igual(&regra.nome, nome)) {
+            return Ok(regra.categoria);
+        }
+        let janela: Option<(String, String)> = self
+            .conn
+            .prepare_cached(
+                "SELECT programa, titulo FROM atividades WHERE nome = ?1 ORDER BY encerrada_em DESC LIMIT 1",
+            )?
+            .query_row([nome], |linha| Ok((linha.get(0)?, linha.get(1)?)))
+            .optional()?;
+        Ok(janela.map_or(Categoria::Neutro, |(programa, titulo)| classificar(&regras, &programa, &titulo).1))
     }
 
     pub(crate) fn definir_categoria(&self, nome: &str, categoria: Categoria) -> Result<Vec<Regra>, Erro> {

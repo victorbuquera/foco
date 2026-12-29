@@ -101,6 +101,8 @@ pub enum Comando {
     /// Linha do tempo, nota e horas focadas de hoje.
     ConsultarDia,
     ListarCategorias,
+    /// A categoria com que o app ou o site seria registrado agora.
+    ConsultarCategoria { nome: String },
     /// Inclui o app ou site na lista, ou muda a categoria dele. Vale também para o que já foi registrado hoje;
     /// com `Ignorado`, apaga tudo o que já foi registrado dele.
     DefinirCategoria { nome: String, categoria: Categoria },
@@ -119,6 +121,8 @@ pub enum Comando {
     /// A pasta em que ficam as notas de cada dia. Vale para os próximos resumos; os já gravados não mudam de lugar.
     DefinirPastaDoDiario { pasta: PathBuf },
     DefinirEstiloDoTimer { estilo: EstiloDoTimer },
+    /// O painel ao lado das tarefas. Nasce aberto.
+    DefinirPainelAberto { aberto: bool },
     /// Acrescenta à nota de cada dia já terminado, e ainda sem resumo, uma seção com os números dele.
     GravarResumos,
 }
@@ -145,6 +149,7 @@ pub enum Resposta {
     Atividade(Option<Atividade>),
     Dia(Dia),
     Categorias(Vec<Regra>),
+    Categoria(Categoria),
     Resumo(Resumo),
     Sequencia(Sequencia),
     Ajustes(Ajustes),
@@ -350,6 +355,7 @@ impl Foco {
             }
             Comando::ConsultarDia => Resposta::Dia(self.consultar_dia()?),
             Comando::ListarCategorias => Resposta::Categorias(self.listar_categorias()?),
+            Comando::ConsultarCategoria { nome } => Resposta::Categoria(self.categoria_atual(&nome)?),
             Comando::DefinirCategoria { nome, categoria } => {
                 Resposta::Categorias(self.definir_categoria(&nome, categoria)?)
             }
@@ -369,6 +375,7 @@ impl Foco {
             Comando::DefinirEstiloDoTimer { estilo } => {
                 Resposta::Ajustes(self.definir_estilo_do_timer(estilo)?)
             }
+            Comando::DefinirPainelAberto { aberto } => Resposta::Ajustes(self.definir_painel_aberto(aberto)?),
             Comando::GravarResumos => Resposta::ResumosGravados { dias: self.gravar_resumos()? },
         };
         transacao.commit()?;
